@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Moni Merchant · MoMo Đối Tác</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <!-- MOBILE STAGE (Login/Register + Owner Phone + Staff Phone) -->
+  <main id="mobileStage" class="mobile-stage">
+    <div class="phone-frame">
+      <!-- Auth View inside Mobile Phone -->
+      <div id="authView" class="phone-viewport" style="padding-bottom:20px">
+        <div class="momo-curved-head auth-head">
+          <div class="momo-logo-pill">
+            <span class="momo-mark">momo</span>
+            <span>Đối Tác · Moni AI</span>
+          </div>
+          <h1>Moni Merchant</h1>
+          <p>Trợ lý CFO, Chống lừa đảo &amp; Thuế 2026 dành cho Hộ Kinh Doanh</p>
+        </div>
+
+        <div class="phone-body">
+          <div class="card">
+            <div class="seg-tabs">
+              <button id="tabBtnLogin" class="seg-btn active" type="button" onclick="toggleAuthMode('login')">Đăng nhập</button>
+              <button id="tabBtnReg" class="seg-btn" type="button" onclick="toggleAuthMode('register')">Mở quán mới</button>
+            </div>
+
+            <form id="loginForm" onsubmit="handleLogin(event)">
+              <div class="field">
+                <label for="loginEmail">Email tài khoản</label>
+                <input id="loginEmail" type="email" class="input" required value="owner@moc.vn" />
+              </div>
+              <div class="field">
+                <label for="loginPassword">Mật khẩu</label>
+                <input id="loginPassword" type="password" class="input" required value="Moni@2026" />
+              </div>
+              <button class="btn-momo btn-full" type="submit">Đăng nhập</button>
+            </form>
+
+            <form id="registerForm" class="hidden" onsubmit="handleRegister(event)">
+              <div class="field"><label>Họ tên chủ quán</label><input id="regName" class="input" required placeholder="VD: Trần Minh Tâm" /></div>
+              <div class="field"><label>Tên cửa hàng</label><input id="regShop" class="input" required placeholder="VD: Tiệm Bánh Bơ Sữa" /></div>
+              <div class="row-2">
+                <div class="field">
+                  <label>Ngành nghề</label>
+                  <select id="regIndustry" class="input">
+                    <option value="ban_le">Bán lẻ / Tạp hóa</option>
+                    <option value="an_uong">F&amp;B / Ăn uống</option>
+                    <option value="dich_vu">Dịch vụ</option>
+                  </select>
+                </div>
+                <div class="field"><label>Thành phố</label><input id="regCity" class="input" value="TP.HCM" /></div>
+              </div>
+              <div class="field"><label>Email</label><input id="regEmail" type="email" class="input" required placeholder="shop@example.com" /></div>
+              <div class="field"><label>Mật khẩu (&ge; 6 ký tự)</label><input id="regPassword" type="password" class="input" minlength="6" required /></div>
+              <button class="btn-momo btn-full" type="submit">Đăng ký &amp; Bắt đầu</button>
+            </form>
+
+            <div id="authFeedback" class="feedback hidden"></div>
+          </div>
+
+          <div class="quick-switch-card">
+            <div class="quick-label">Vào nhanh theo vai trò thử nghiệm</div>
+            <div class="quick-chips">
+              <button class="qchip" type="button" onclick="quickLogin('owner@moc.vn','Moni@2026')">👤 Chủ quán</button>
+              <button class="qchip" type="button" onclick="quickLogin('staff@moc.vn','Moni@2026')">🧑‍🍳 Nhân viên</button>
+              <button class="qchip" type="button" onclick="quickLogin('admin@momo.vn','Admin@2026')">🏢 Admin MoMo</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Authenticated Owner / Staff Phone Viewport -->
+      <div id="appPhoneView" class="hidden" style="display:flex;flex-direction:column;height:100%">
+        <div id="phoneViewport" class="phone-viewport"></div>
+        <nav id="phoneBottomNav" class="momo-bottom-nav" aria-label="Điều hướng MoMo"></nav>
+      </div>
+    </div>
+  </main>
+
+  <!-- ADMIN MOMO PORTAL VIEW -->
+  <section id="adminStage" class="admin-stage hidden">
+    <aside class="admin-sidebar card">
+      <div class="admin-brand">
+        <span class="momo-mark pink">momo</span>
+        <div>
+          <div style="font-weight:800;font-size:14px">MoMo M4B Ops</div>
+          <div class="muted-sm">Quản trị Hệ sinh thái</div>
+        </div>
+      </div>
+      <div id="adminNavList" class="admin-nav"></div>
+      <button class="btn-outline-sm btn-full" style="margin-top:16px" type="button" onclick="logout()">Đăng xuất</button>
+    </aside>
+    <div id="adminMainPanel" class="admin-main stack"></div>
+  </section>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+{
+  "threshold": 1000000000,
+  "income_method_threshold": 3000000000,
+  "cash_expense_limit": 5000000,
+  "default_ttt_apy": 0.045,
+  "holidays_2026_2027": [
+    "2026-01-01",
+    "2026-02-16",
+    "2026-02-17",
+    "2026-02-18",
+    "2026-02-19",
+    "2026-02-20",
+    "2026-04-26",
+    "2026-04-27",
+    "2026-04-30",
+    "2026-05-01",
+    "2026-09-02",
+    "2027-01-01",
+    "2027-02-05",
+    "2027-02-06",
+    "2027-02-07",
+    "2027-02-08",
+    "2027-02-09"
+  ],
+  "industries": {
+    "ban_le": { "label": "Bán lẻ / Tạp hóa", "vat_rate": 0.01, "pit_rate": 0.005 },
+    "an_uong": { "label": "F&B / Ăn uống / Sản xuất", "vat_rate": 0.03, "pit_rate": 0.015 },
+    "dich_vu": { "label": "Dịch vụ / Tư vấn", "vat_rate": 0.05, "pit_rate": 0.02 },
+    "khac": { "label": "Ngành nghề khác", "vat_rate": 0.02, "pit_rate": 0.01 }
+  }
+}
