@@ -1,0 +1,90 @@
+{
+  "refund_model": {
+    "dataset_summary": {
+      "total_events": 12575,
+      "merchants": 60,
+      "days": 120,
+      "fraud_rate_pct": 5.31,
+      "hard_negative_count": 1872
+    },
+    "time_split": {
+      "test_samples": 3623,
+      "fraud_cases": 199,
+      "hard_negatives": 537,
+      "threshold": 0.65,
+      "pr_auc": 0.9999,
+      "roc_auc": 1.0,
+      "recall_pct": 100.0,
+      "miss_rate_fnr_pct": 0.0,
+      "false_positive_rate_pct": 0.09,
+      "hard_negative_fpr_pct": 0.56
+    },
+    "merchant_split": {
+      "test_samples": 3136,
+      "fraud_cases": 158,
+      "hard_negatives": 459,
+      "threshold": 0.65,
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "recall_pct": 100.0,
+      "miss_rate_fnr_pct": 0.0,
+      "false_positive_rate_pct": 0.1,
+      "hard_negative_fpr_pct": 0.65
+    },
+    "fca_caveat": "Cảnh báo hiệu lực dữ liệu tổng hợp (theo FCA): Các chỉ số trên xác nhận chất lượng đặc trưng, khả năng chống học thuộc quy tắc giả và tỷ lệ báo nhầm thấp trên Hard Negatives trong tập mô phỏng chuẩn SME/PaySim. Trước khi bật chặn tự động ở quy mô sản xuất MoMo, cần chạy Shadow Mode để thu thập nhãn phản hồi thực tế và hiệu chỉnh ngưỡng."
+  },
+  "b2b_model": {
+    "dataset_summary": {
+      "total_events": 7200,
+      "merchants": 60,
+      "days": 120,
+      "fraud_rate_pct": 6.43,
+      "hard_negative_count": 997
+    },
+    "time_split": {
+      "test_samples": 2100,
+      "fraud_cases": 138,
+      "hard_negatives": 276,
+      "threshold": 0.65,
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "recall_pct": 100.0,
+      "miss_rate_fnr_pct": 0.0,
+      "false_positive_rate_pct": 0.0,
+      "hard_negative_fpr_pct": 0.0
+    },
+    "merchant_split": {
+      "test_samples": 1800,
+      "fraud_cases": 119,
+      "hard_negatives": 238,
+      "threshold": 0.65,
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "recall_pct": 100.0,
+      "miss_rate_fnr_pct": 0.0,
+      "false_positive_rate_pct": 0.0,
+      "hard_negative_fpr_pct": 0.0
+    },
+    "fca_caveat": "Cảnh báo hiệu lực dữ liệu tổng hợp (theo FCA): Các chỉ số trên xác nhận chất lượng đặc trưng, khả năng chống học thuộc quy tắc giả và tỷ lệ báo nhầm thấp trên Hard Negatives trong tập mô phỏng chuẩn SME/PaySim. Trước khi bật chặn tự động ở quy mô sản xuất MoMo, cần chạy Shadow Mode để thu thập nhãn phản hồi thực tế và hiệu chỉnh ngưỡng."
+  },
+  "scam_text_model": {
+    "dataset_summary": {
+      "total_messages": 2400,
+      "scam_rate_pct": 52.5,
+      "hard_negative_count": 600
+    },
+    "unseen_template_split": {
+      "test_samples": 834,
+      "fraud_cases": 504,
+      "hard_negatives": 150,
+      "threshold": 0.55,
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "recall_pct": 100.0,
+      "miss_rate_fnr_pct": 0.0,
+      "false_positive_rate_pct": 0.0,
+      "hard_negative_fpr_pct": 0.0
+    },
+    "fca_caveat": "Cảnh báo hiệu lực dữ liệu tổng hợp (theo FCA): Các chỉ số trên xác nhận chất lượng đặc trưng, khả năng chống học thuộc quy tắc giả và tỷ lệ báo nhầm thấp trên Hard Negatives trong tập mô phỏng chuẩn SME/PaySim. Trước khi bật chặn tự động ở quy mô sản xuất MoMo, cần chạy Shadow Mode để thu thập nhãn phản hồi thực tế và hiệu chỉnh ngưỡng."
+  }
+}

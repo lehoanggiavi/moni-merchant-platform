@@ -1,45 +1,48 @@
-"""Staff POS skeleton router (Step #2 to implement)."""
+"""Staff POS API router (Isolated shift view, sales, and audited refunds)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
 
+from backend.core.database import get_db
 from backend.core.security import require_roles
-from backend.schemas.common import ModuleStatusItem, StubFeatureResponse
+from backend.schemas.common import ModuleStatusItem
+from backend.schemas.staff import StaffRefundCreateRequest, StaffSaleCreateRequest
+from backend.services.staff_service import get_staff_shift, record_staff_sale, submit_staff_refund
 
-router = APIRouter(prefix="/staff", tags=["3. Staff POS (Skeleton)"])
+router = APIRouter(prefix="/staff", tags=["3. Staff POS (Ready)"])
 
 
 @router.get("/status", response_model=ModuleStatusItem)
 def staff_status(user=Depends(require_roles("staff", "owner"))) -> ModuleStatusItem:
     return ModuleStatusItem(
         module="staff",
-        title="Thu ngân Quầy (Ẩn Ví chủ & Chặn hoàn tiền ca đêm)",
-        state="skeleton",
+        title="Thu ngân Quầy (Ẩn Ví chủ & Chặn hoàn tiền ca đêm / Mule-Trap)",
+        state="ready",
         allowed_roles=["staff", "owner"],
         next_endpoints=["GET /api/v1/staff/shift", "POST /api/v1/staff/sales", "POST /api/v1/staff/refunds"],
-        notes=f"Đã xác thực {user.role} ({user.email}). Dữ liệu Ví/Túi Thần Tài/Thuế được cách ly.",
+        notes=f"Đã sẵn sàng cho {user.role} ({user.email}). Mọi lệnh hoàn đơn đi qua L1 Mule-Trap + XGBoost TreeSHAP.",
     )
 
 
-@router.get("/shift", response_model=StubFeatureResponse)
-def get_shift_overview(user=Depends(require_roles("staff", "owner"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng xem ca thu ngân đang chờ triển khai.",
-    )
+@router.get("/shift")
+def get_shift_overview(user=Depends(require_roles("staff", "owner")), db: Session = Depends(get_db)):
+    return get_staff_shift(db, user)
 
 
-@router.post("/sales", response_model=StubFeatureResponse)
-def create_pos_sale(user=Depends(require_roles("staff", "owner"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng ghi nhận đơn VietQR/Tiền mặt đang chờ triển khai.",
-    )
+@router.post("/sales", status_code=status.HTTP_201_CREATED)
+def create_pos_sale(
+    payload: StaffSaleCreateRequest,
+    user=Depends(require_roles("staff", "owner")),
+    db: Session = Depends(get_db),
+):
+    return record_staff_sale(db, user, payload)
 
 
-@router.post("/refunds", response_model=StubFeatureResponse)
-def create_pos_refund(user=Depends(require_roles("staff", "owner"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng hoàn đơn & kiểm tra Khóa ca đêm đang chờ triển khai.",
-    )
+@router.post("/refunds")
+def create_pos_refund(
+    payload: StaffRefundCreateRequest,
+    user=Depends(require_roles("staff", "owner")),
+    db: Session = Depends(get_db),
+):
+    return submit_staff_refund(db, user, payload)

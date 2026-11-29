@@ -1,37 +1,64 @@
-"""Voice Quick Cash & Grounded Copilot skeleton router (Step #7 to implement)."""
+"""Hybrid Qwen Structured CFO Planner & Voice Quick Cash API router."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
 
+from backend.core.config import get_settings
+from backend.core.database import get_db
 from backend.core.security import require_roles
-from backend.schemas.common import ModuleStatusItem, StubFeatureResponse
+from backend.schemas.common import ModuleStatusItem
+from backend.schemas.copilot import ApplyPlanRequest, CopilotAskRequest, QuickCashRequest
+from backend.services.cfo_service import get_owner_merchant
+from backend.services.copilot_service import apply_copilot_plan, ask_cfo_planner, parse_and_record_quick_cash
 
-router = APIRouter(prefix="/copilot", tags=["8. Voice & AI Copilot (Skeleton)"])
+router = APIRouter(prefix="/copilot", tags=["8. Voice & Hybrid Qwen CFO Planner (Ready)"])
 
 
 @router.get("/status", response_model=ModuleStatusItem)
 def copilot_status(user=Depends(require_roles("owner"))) -> ModuleStatusItem:
+    cfg = get_settings()
+    has_key = bool(cfg.llm_api_key)
+    mode_txt = f"Qwen ({cfg.llm_model})" if has_key else "Chế độ lập kế hoạch đối chiếu nội bộ (chưa gắn Qwen API Key)"
     return ModuleStatusItem(
         module="copilot",
-        title="Ghi sổ Giọng nói & Cố vấn CFO/Thuế RAG",
-        state="skeleton",
+        title="Moni AI Cố vấn & Lập kế hoạch Tài chính (Hybrid Qwen + CFO Re-Simulator)",
+        state="ready",
         allowed_roles=["owner"],
-        next_endpoints=["POST /api/v1/copilot/quick-cash", "POST /api/v1/copilot/ask"],
-        notes=f"Đã xác thực Chủ quán ({user.email}). Bảo vệ PII Masking đã bật ở tầng security.",
+        next_endpoints=[
+            "POST /api/v1/copilot/ask",
+            "POST /api/v1/copilot/apply-plan",
+            "POST /api/v1/copilot/quick-cash",
+        ],
+        notes=f"Đã xác thực Chủ quán ({user.email}). Engine hiện tại: {mode_txt}.",
     )
 
 
-@router.post("/quick-cash", response_model=StubFeatureResponse)
-def parse_quick_cash(user=Depends(require_roles("owner"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng ghi sổ nhanh bằng giọng nói đang chờ triển khai.",
-    )
+@router.post("/ask")
+def ask_copilot(
+    payload: CopilotAskRequest,
+    user=Depends(require_roles("owner")),
+    db: Session = Depends(get_db),
+):
+    merchant = get_owner_merchant(db, user)
+    return ask_cfo_planner(db, merchant, user, payload)
 
 
-@router.post("/ask", response_model=StubFeatureResponse)
-def ask_copilot(user=Depends(require_roles("owner"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng hỏi đáp Copilot RAG đang chờ triển khai.",
-    )
+@router.post("/apply-plan")
+def apply_plan_endpoint(
+    payload: ApplyPlanRequest,
+    user=Depends(require_roles("owner")),
+    db: Session = Depends(get_db),
+):
+    merchant = get_owner_merchant(db, user)
+    return apply_copilot_plan(db, merchant, user, payload)
+
+
+@router.post("/quick-cash", status_code=status.HTTP_201_CREATED)
+def parse_quick_cash(
+    payload: QuickCashRequest,
+    user=Depends(require_roles("owner")),
+    db: Session = Depends(get_db),
+):
+    merchant = get_owner_merchant(db, user)
+    return parse_and_record_quick_cash(db, merchant, user, payload)

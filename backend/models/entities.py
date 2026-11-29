@@ -78,6 +78,8 @@ class LedgerEntry(Base):
     shift_name: Mapped[str] = mapped_column(String(48), default="Ca ngày", nullable=False)
     device_id: Mapped[str] = mapped_column(String(64), default="POS_CHINH_01", nullable=False)
     is_refund: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    original_entry_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    refund_reason: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     needs_confirm: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_verified_vendor: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -235,4 +237,24 @@ class CodBatch(Base):
     expected_date: Mapped[str] = mapped_column(String(16), nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)  # pending | settled | returned
     settled_date: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class RiskEvent(Base):
+    """Closed-loop Risk & Scam audit log with TreeSHAP / Rule / Text reasons & owner feedback."""
+
+    __tablename__ = "risk_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True, nullable=False)
+    scenario: Mapped[str] = mapped_column(String(32), index=True, nullable=False)  # b2b_impersonation | refund_audit | scam_message
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)  # ALLOW | CAUTION | HOLD
+    risk_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    layer_triggered: Mapped[str] = mapped_column(String(24), default="hybrid", nullable=False)  # rule_l1 | ml_l2 | text_l3 | hybrid
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    reasons_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    context_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    owner_feedback: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)  # pending | confirmed_fraud | false_positive | resolved
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

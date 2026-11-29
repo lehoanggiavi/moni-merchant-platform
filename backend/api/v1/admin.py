@@ -1,12 +1,25 @@
-"""MoMo Admin Ecosystem Ops skeleton router (Step #6 to implement)."""
+"""MoMo Admin Ecosystem Ops Router (CASA, Red Label Approval Loop, Dynamic Tax Policy)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from backend.core.database import get_db
 from backend.core.security import require_roles
-from backend.schemas.common import ModuleStatusItem, StubFeatureResponse
+from backend.schemas.common import ModuleStatusItem
+from backend.services.admin_service import decide_red_label, get_admin_overview, update_tax_policy
 
-router = APIRouter(prefix="/admin", tags=["7. MoMo Admin Ops (Skeleton)"])
+router = APIRouter(prefix="/admin", tags=["7. MoMo Admin Ops (Ready)"])
+
+
+class RedLabelDecisionRequest(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+
+
+class TaxConfigUpdateRequest(BaseModel):
+    threshold: float = Field(..., ge=100_000_000)
+    cash_expense_limit: float = Field(..., ge=1_000_000)
 
 
 @router.get("/status", response_model=ModuleStatusItem)
@@ -14,32 +27,43 @@ def admin_status(user=Depends(require_roles("admin"))) -> ModuleStatusItem:
     return ModuleStatusItem(
         module="admin",
         title="Quản trị Hệ sinh thái MoMo (CASA, Nhãn Đỏ, Policy Thuế)",
-        state="skeleton",
+        state="ready",
         allowed_roles=["admin"],
-        next_endpoints=["GET /api/v1/admin/overview", "GET /api/v1/admin/red-labels", "PUT /api/v1/admin/tax-config"],
-        notes=f"Đã xác thực Admin MoMo ({user.email}). Sẵn sàng quản trị mạng lưới tiểu thương.",
+        next_endpoints=[
+            "GET /api/v1/admin/overview",
+            "GET /api/v1/admin/red-labels",
+            "POST /api/v1/admin/red-labels/{candidate_id}/decision",
+            "PUT /api/v1/admin/tax-config",
+        ],
+        notes=f"Đã sẵn sàng cho Admin MoMo ({user.email}). Duyệt Nhãn Đỏ tự động chặn toàn mạng lưới.",
     )
 
 
-@router.get("/overview", response_model=StubFeatureResponse)
-def get_admin_overview(user=Depends(require_roles("admin"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng thống kê CASA & Vay Nhanh toàn mạng đang chờ triển khai.",
-    )
+@router.get("/overview")
+def read_admin_overview(user=Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    return get_admin_overview(db)
 
 
-@router.get("/red-labels", response_model=StubFeatureResponse)
-def list_red_labels(user=Depends(require_roles("admin"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng duyệt Nhãn Đỏ toàn mạng đang chờ triển khai.",
-    )
+@router.get("/red-labels")
+def list_red_labels(user=Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    overview = get_admin_overview(db)
+    return {"items": overview["red_labels"]}
 
 
-@router.put("/tax-config", response_model=StubFeatureResponse)
-def update_tax_policy(user=Depends(require_roles("admin"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng cập nhật chính sách thuế động đang chờ triển khai.",
-    )
+@router.post("/red-labels/{candidate_id}/decision")
+def decide_red_label_endpoint(
+    candidate_id: int,
+    payload: RedLabelDecisionRequest,
+    user=Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    return decide_red_label(db, user, candidate_id, payload.decision)
+
+
+@router.put("/tax-config")
+def update_tax_policy_endpoint(
+    payload: TaxConfigUpdateRequest,
+    user=Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    return update_tax_policy(db, user, payload.threshold, payload.cash_expense_limit)

@@ -121,10 +121,11 @@ class ScaffoldTestCase(unittest.TestCase):
             db.close()
 
     def test_04_strict_rbac_guards_and_skeleton_stubs(self) -> None:
-        from backend.api.v1.admin import admin_status, get_admin_overview
+        from backend.api.v1.admin import admin_status
         from backend.api.v1.cfo import cfo_status
-        from backend.api.v1.ml_audit import get_ml_audit
-        from backend.api.v1.staff import create_pos_sale, staff_status
+        from backend.api.v1.copilot import copilot_status
+        from backend.api.v1.staff import staff_status
+        from backend.api.v1.tax_2026 import get_tax_summary, save_tax_filing
         from backend.core.database import SessionLocal
         from backend.core.security import get_current_user, require_roles
         from backend.models.entities import User
@@ -159,11 +160,12 @@ class ScaffoldTestCase(unittest.TestCase):
 
             # Authorized checks
             self.assertEqual(cfo_status(user=owner_guard(current_user=owner_u)).state, "ready")
-            self.assertEqual(staff_status(user=staff_guard(current_user=staff_u)).state, "skeleton")
-            self.assertEqual(admin_status(user=admin_guard(current_user=admin_u)).state, "skeleton")
+            self.assertEqual(staff_status(user=staff_guard(current_user=staff_u)).state, "ready")
+            self.assertEqual(admin_status(user=admin_guard(current_user=admin_u)).state, "ready")
+            self.assertEqual(copilot_status(user=owner_guard(current_user=owner_u)).state, "ready")
 
-            # Action stubs raise 501 Not Implemented
-            for fn, usr in ((get_ml_audit, owner_u), (create_pos_sale, staff_u), (get_admin_overview, admin_u)):
+            # Remaining skeleton stubs raise 501 Not Implemented
+            for fn, usr in ((get_tax_summary, owner_u), (save_tax_filing, owner_u)):
                 with self.assertRaises(HTTPException) as stub_err:
                     fn(user=usr)
                 self.assertEqual(stub_err.exception.status_code, 501)

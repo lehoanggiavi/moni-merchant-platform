@@ -69,7 +69,10 @@
           </div>
 
           <div class="quick-switch-card">
-            <div class="quick-label">🏪 4 Nhóm Hộ Kinh Doanh (Nhân viên nằm trong F&amp;B &amp; Dịch vụ)</div>
+            <div class="row-between" style="margin-bottom:8px">
+              <div class="quick-label" style="margin-bottom:0">🏪 4 Nhóm Hộ Kinh Doanh (Nhân viên nằm trong F&amp;B &amp; Dịch vụ)</div>
+              <button id="loginResetBtn" class="btn-outline-sm" type="button" onclick="resetDemoDataAction()" title="Khôi phục số dư & hóa đơn ban đầu cho 4 quán mẫu">↺ Reset mẫu</button>
+            </div>
             <div class="quick-chips" style="margin-bottom:10px">
               <button class="qchip" type="button" onclick="quickLogin('owner@moc.vn','Moni@2026')">☕ F&amp;B (Mộc)</button>
               <button class="qchip" type="button" onclick="quickLogin('taphoa@giahung.vn','Moni@2026')">🏪 Tạp hóa (Gia Hưng)</button>
@@ -90,6 +93,7 @@
         <div id="phoneViewport" class="phone-viewport"></div>
         <nav id="phoneBottomNav" class="momo-bottom-nav" aria-label="Điều hướng MoMo"></nav>
       </div>
+      <div id="confirmSheetRoot" class="hidden"></div>
     </div>
   </main>
 

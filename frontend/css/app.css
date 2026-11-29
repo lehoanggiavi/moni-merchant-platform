@@ -291,10 +291,12 @@ html, body {
   background: rgba(255, 255, 255, 0.16);
   color: #fff;
   border-radius: 999px;
-  padding: 5px 10px;
+  padding: 5px 8px;
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -330,7 +332,105 @@ html, body {
 }
 .callout-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
 .callout-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+.callout-danger { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
 .callout-blue { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; }
+
+.btn-danger-sm {
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--crimson);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.shap-row { margin-top: 6px; }
+.shap-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #e5e7eb;
+  overflow: hidden;
+  margin-top: 3px;
+}
+.shap-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b, #dc2626);
+}
+.shap-bar-fill.safe {
+  background: linear-gradient(90deg, #10b981, #059669);
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.admin-table th, .admin-table td {
+  text-align: left;
+  padding: 8px 6px;
+  border-bottom: 1px solid #f1f5f9;
+}
+.admin-table th { color: var(--muted); font-size: 11px; font-weight: 700; }
+
+/* In-Phone MoMo Bottom Confirmation Sheet */
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.54);
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+}
+
+.bottom-sheet {
+  width: 100%;
+  max-height: 86%;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 22px 22px 0 0;
+  padding: 12px 16px 20px;
+  box-shadow: 0 -12px 32px rgba(15, 23, 42, 0.25);
+  animation: sheetUp 0.16s ease-out;
+}
+
+@keyframes sheetUp {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.sheet-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: #d1d5db;
+  margin: 0 auto 10px;
+}
+
+.sheet-summary-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin: 10px 0;
+  font-size: 12.5px;
+}
+
+.sheet-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.sheet-kv span:first-child { color: var(--muted); }
+.sheet-kv strong { text-align: right; }
 
 /* Moni Contextual Bar */
 .moni-pill {

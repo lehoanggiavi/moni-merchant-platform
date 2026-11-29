@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import secrets
 from datetime import date, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import func
@@ -18,6 +18,7 @@ from backend.models.entities import (
     CustomerDeposit,
     LedgerEntry,
     Merchant,
+    RedLabelCandidate,
     SupplierInvoice,
     TttTransfer,
     User,
@@ -76,6 +77,256 @@ def sync_cod_from_batches(db: Session, merchant: Merchant) -> float:
     )
     merchant.cod_pending_balance = float(total_pending or 0.0)
     return merchant.cod_pending_balance
+
+
+def _learn_merchant_revenue_profile(db: Session, merchant: Merchant, cur_date: date) -> Dict[str, Any]:
+    """Learn weekday/weekend revenue + recent 7d EWMA trend from merchant's historical ledger."""
+    start_iso = (cur_date - timedelta(days=45)).isoformat()
+    end_iso = cur_date.isoformat()
+    rows = (
+        db.query(LedgerEntry)
+        .filter(
+            LedgerEntry.merchant_id == merchant.id,
+            LedgerEntry.direction == "in",
+            LedgerEntry.flow_type == "sales_rev",
+            LedgerEntry.entry_date >= start_iso,
+            LedgerEntry.entry_date < end_iso,
+        )
+        .all()
+    )
+
+    daily_totals: Dict[date, float] = {}
+    for r in rows:
+        try:
+            d_obj = date.fromisoformat(r.entry_date)
+        except ValueError:
+            continue
+        daily_totals[d_obj] = daily_totals.get(d_obj, 0.0) + float(r.amount)
+
+    fallback_base = float(merchant.avg_daily_revenue or 2_500_000.0)
+    if len(daily_totals) < 6:
+        return {
+            "method": "fallback_profile",
+            "observed_days": len(daily_totals),
+            "weekday_avg": round(fallback_base * 0.97, -3),
+            "weekend_avg": round(fallback_base * 1.12, -3),
+            "trend_factor": 1.0,
+            "trend_pct": 0.0,
+        }
+
+    wd_num, wd_den = 0.0, 0.0
+    we_num, we_den = 0.0, 0.0
+    recent_vals: List[float] = []
+    prior_vals: List[float] = []
+    for d_obj, amt in daily_totals.items():
+        age = max(1, (cur_date - d_obj).days)
+        w = 0.92 ** age
+        if d_obj.weekday() in (5, 6):
+            we_num += amt * w
+            we_den += w
+        else:
+            wd_num += amt * w
+            wd_den += w
+        if age <= 7:
+            recent_vals.append(amt)
+        else:
+            prior_vals.append(amt)
+
+    overall_avg = sum(daily_totals.values()) / len(daily_totals)
+    weekday_avg = (wd_num / wd_den) if wd_den > 0 else overall_avg
+    weekend_avg = (we_num / we_den) if we_den > 0 else max(weekday_avg * 1.08, overall_avg)
+
+    if len(recent_vals) >= 3 and len(prior_vals) >= 3:
+        rec_avg = sum(recent_vals) / len(recent_vals)
+        pri_avg = max(1.0, sum(prior_vals) / len(prior_vals))
+        trend_factor = max(0.88, min(1.12, 0.5 + 0.5 * (rec_avg / pri_avg)))
+    else:
+        trend_factor = 1.0
+
+    return {
+        "method": "historical_ewma_dow",
+        "observed_days": len(daily_totals),
+        "weekday_avg": round(weekday_avg * trend_factor, -3),
+        "weekend_avg": round(weekend_avg * trend_factor, -3),
+        "trend_factor": round(trend_factor, 4),
+        "trend_pct": round((trend_factor - 1.0) * 100.0, 1),
+    }
+
+
+def _project_14_days(
+    cur_date: date,
+    spendable_wallet: float,
+    monthly_fixed: float,
+    has_itemized_fixed: bool,
+    pending_invoices: List[Dict[str, Any]],
+    pending_cods: List[Dict[str, Any]],
+    rev_profile: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Deterministic 14-day cashflow engine shared by live dashboard & plan re-simulator."""
+    due_by_date: Dict[str, List[Dict[str, Any]]] = {}
+    for inv in pending_invoices:
+        due_by_date.setdefault(str(inv["due_date"]), []).append(inv)
+
+    cod_by_date: Dict[str, List[Dict[str, Any]]] = {}
+    for cb in pending_cods:
+        cod_by_date.setdefault(str(cb["expected_date"]), []).append(cb)
+
+    daily_baseline_outflow = round(monthly_fixed * 0.15 / 30.0) if has_itemized_fixed else round(monthly_fixed / 30.0)
+    forecast_days: List[Dict[str, Any]] = []
+    running = spendable_wallet
+    min_projected = spendable_wallet
+    negative_days = 0
+    first_negative_date = None
+
+    wd_rev = float(rev_profile["weekday_avg"])
+    we_rev = float(rev_profile["weekend_avg"])
+
+    for offset in range(1, 15):
+        d = cur_date + timedelta(days=offset)
+        d_iso = d.isoformat()
+        inflow = round(we_rev if d.weekday() in (5, 6) else wd_rev, -3)
+        for cb_item in cod_by_date.get(d_iso, []):
+            inflow += float(cb_item["net_amount"])
+
+        outflow = daily_baseline_outflow
+        due_notes: List[str] = []
+        for inv_item in due_by_date.get(d_iso, []):
+            outflow += float(inv_item["amount"])
+            amt_m = float(inv_item["amount"]) / 1_000_000.0
+            due_notes.append(f"{inv_item['supplier_name']} ({amt_m:.1f}tr)")
+
+        running = round(running + inflow - outflow)
+        if running < min_projected:
+            min_projected = running
+        if running < 0:
+            negative_days += 1
+            if first_negative_date is None:
+                first_negative_date = d_iso
+
+        forecast_days.append({
+            "day_index": offset,
+            "date": d_iso,
+            "label": d.strftime("%d/%m"),
+            "inflow": inflow,
+            "outflow": outflow,
+            "projected_wallet": running,
+            "due_notes": due_notes,
+        })
+
+    return {
+        "days": forecast_days,
+        "min_projected_wallet": min_projected,
+        "negative_days": negative_days,
+        "first_negative_date": first_negative_date,
+        "model_meta": rev_profile,
+    }
+
+
+def _build_agent_action(
+    min_projected: float,
+    negative_days: int,
+    first_negative_date: Optional[str],
+    ttt: float,
+    escrow_deposit: float,
+    upcoming_7d: float,
+    safety_buffer: float,
+    idle_cash_available: float,
+    est_yield_14d: float,
+) -> Dict[str, Any]:
+    """Explicit 6-state cashflow risk classification — NEVER marks negative forecast as safe."""
+    deficit_amount = max(0.0, float(-min_projected)) if min_projected < 0 else 0.0
+    remaining_after_ttt = max(0.0, deficit_amount - float(ttt))
+
+    if min_projected < 0:
+        if ttt <= 0:
+            return {
+                "mode": "critical_deficit",
+                "severity": "danger",
+                "title": "Cảnh báo thiếu hụt dòng tiền nghiêm trọng!",
+                "message": (
+                    f"Dự báo âm thấp nhất {deficit_amount:,.0f}đ ({negative_days} ngày âm, từ {first_negative_date}). "
+                    "Túi Thần Tài đã về 0đ — cần thu hồi nợ, thương lượng giãn hạn hoặc mở Vay Nhanh cùng Moni AI."
+                ),
+                "recommended_amount": 0.0,
+                "deficit_amount": deficit_amount,
+                "remaining_gap_after_ttt": deficit_amount,
+                "hold_days": 7,
+                "est_yield_delta": 0,
+            }
+        if ttt < deficit_amount:
+            return {
+                "mode": "critical_deficit_partial_ttt",
+                "severity": "danger",
+                "title": "Cảnh báo thiếu hụt lớn — Rút hết Túi Thần Tài vẫn thiếu!",
+                "message": (
+                    f"Dự báo âm {deficit_amount:,.0f}đ (từ {first_negative_date}). Dù rút toàn bộ {ttt:,.0f}đ từ Túi Thần Tài "
+                    f"vẫn còn thiếu {remaining_after_ttt:,.0f}đ — cần lập phương án xử lý ngay với Moni AI."
+                ),
+                "recommended_amount": ttt,
+                "deficit_amount": deficit_amount,
+                "remaining_gap_after_ttt": remaining_after_ttt,
+                "hold_days": 7,
+                "est_yield_delta": 0,
+            }
+        pull_amt = min(ttt, max(1_000_000.0, float(int((deficit_amount + 4_000_000) // 500_000 * 500_000))))
+        return {
+            "mode": "withdraw_from_ttt",
+            "severity": "warn",
+            "title": "Cảnh báo hụt tiền khả dụng khi đến hạn trả",
+            "message": (
+                f"Dự báo ngày {first_negative_date} tiền khả dụng âm {deficit_amount:,.0f}đ. "
+                f"Nên rút {pull_amt:,.0f}đ từ Túi Thần Tài về để bù đủ toàn bộ."
+            ),
+            "recommended_amount": pull_amt,
+            "deficit_amount": deficit_amount,
+            "remaining_gap_after_ttt": 0.0,
+            "hold_days": 7,
+            "est_yield_delta": 0,
+        }
+
+    if min_projected < safety_buffer:
+        return {
+            "mode": "tight_buffer",
+            "severity": "warn",
+            "title": "Quỹ vận hành sát ngưỡng tối thiểu",
+            "message": (
+                f"Số dư thấp nhất 14 ngày tới còn {min_projected:,.0f}đ, dưới quỹ phòng thân {safety_buffer:,.0f}đ. "
+                "Tạm giữ tiền tại Ví Đối Tác, chưa nên quét thêm sang Túi Thần Tài."
+            ),
+            "recommended_amount": 0.0,
+            "deficit_amount": 0.0,
+            "remaining_gap_after_ttt": 0.0,
+            "hold_days": 7,
+            "est_yield_delta": 0,
+        }
+
+    if idle_cash_available >= 2_000_000:
+        return {
+            "mode": "sweep_to_ttt",
+            "severity": "ok",
+            "title": "Có tiền thảnh thơi sinh lời +4,5%/năm",
+            "message": (
+                f"Sau khi khóa {escrow_deposit:,.0f}đ tiền cọc (nếu có), trừ {upcoming_7d:,.0f}đ phải trả 7 ngày "
+                f"và {safety_buffer:,.0f}đ quỹ phòng thân, bạn còn {idle_cash_available:,.0f}đ thảnh thơi."
+            ),
+            "recommended_amount": idle_cash_available,
+            "deficit_amount": 0.0,
+            "remaining_gap_after_ttt": 0.0,
+            "hold_days": 14,
+            "est_yield_delta": est_yield_14d,
+        }
+
+    return {
+        "mode": "balanced",
+        "severity": "ok",
+        "title": "Dòng tiền đang cân bằng an toàn",
+        "message": "Tiền khả dụng luôn dương và trên mức quỹ phòng thân trong suốt 14 ngày tới.",
+        "recommended_amount": 0.0,
+        "deficit_amount": 0.0,
+        "remaining_gap_after_ttt": 0.0,
+        "hold_days": 7,
+        "est_yield_delta": 0,
+    }
 
 
 def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None) -> Dict[str, Any]:
@@ -209,75 +460,34 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
     est_yield_14d = round(idle_cash_available * apy * 14.0 / 365.0)
     est_annual_yield = round((ttt + idle_cash_available) * apy)
 
-    # 14-day forecast (Fix: no double counting when itemized fixed payables exist + project COD batches)
-    daily_baseline_outflow = round(monthly_fixed * 0.15 / 30.0) if has_itemized_fixed else round(monthly_fixed / 30.0)
-    forecast_days: List[Dict[str, Any]] = []
-    running = spendable_wallet
-    min_projected = spendable_wallet
-    negative_days = 0
-    first_negative_date = None
+    # History-aware 14-day forecast (EWMA weekday/weekend + damped trend + itemized COD/payables)
+    rev_profile = _learn_merchant_revenue_profile(db, merchant, cur_date)
+    pending_invs = [p for p in payables_out if p["status"] == "pending"]
+    pending_cods = [c for c in cod_batches if c["status"] == "pending"]
+    forecast_res = _project_14_days(
+        cur_date=cur_date,
+        spendable_wallet=spendable_wallet,
+        monthly_fixed=monthly_fixed,
+        has_itemized_fixed=has_itemized_fixed,
+        pending_invoices=pending_invs,
+        pending_cods=pending_cods,
+        rev_profile=rev_profile,
+    )
+    min_projected = float(forecast_res["min_projected_wallet"])
+    negative_days = int(forecast_res["negative_days"])
+    first_negative_date = forecast_res["first_negative_date"]
 
-    for offset in range(1, 15):
-        d = cur_date + timedelta(days=offset)
-        d_iso = d.isoformat()
-        factor = 1.12 if d.weekday() in (5, 6) else 0.97
-        inflow = round(avg_daily_rev * factor, -3)
-        for cb_item in cod_by_date.get(d_iso, []):
-            inflow += float(cb_item["net_amount"])
-        outflow = daily_baseline_outflow
-        due_notes: List[str] = []
-        for inv_item in due_by_date.get(d_iso, []):
-            outflow += float(inv_item["amount"])
-            amt_m = float(inv_item["amount"]) / 1_000_000.0
-            due_notes.append(f"{inv_item['supplier_name']} ({amt_m:.1f}tr)")
-        running = round(running + inflow - outflow)
-        if running < min_projected:
-            min_projected = running
-        if running < 0:
-            negative_days += 1
-            if first_negative_date is None:
-                first_negative_date = d_iso
-        forecast_days.append({
-            "day_index": offset,
-            "date": d_iso,
-            "label": d.strftime("%d/%m"),
-            "inflow": inflow,
-            "outflow": outflow,
-            "projected_wallet": running,
-            "due_notes": due_notes,
-        })
-
-    if min_projected < 0 and ttt > 0:
-        pull_amt = min(ttt, max(1_000_000.0, float(int((abs(min_projected) + 4_000_000) // 500_000 * 500_000))))
-        agent_action = {
-            "mode": "withdraw_from_ttt",
-            "title": "Cảnh báo hụt tiền khả dụng khi đến hạn trả",
-            "message": f"Dự báo ngày {first_negative_date} tiền khả dụng có thể âm. Nên rút {pull_amt:,.0f}đ từ Túi Thần Tài về.",
-            "recommended_amount": pull_amt,
-            "hold_days": 7,
-            "est_yield_delta": 0,
-        }
-    elif idle_cash_available >= 2_000_000:
-        agent_action = {
-            "mode": "sweep_to_ttt",
-            "title": "Có tiền thảnh thơi sinh lời +4,5%/năm",
-            "message": (
-                f"Sau khi khóa {escrow_deposit:,.0f}đ tiền cọc (nếu có), trừ {upcoming_7d:,.0f}đ phải trả 7 ngày "
-                f"và {safety_buffer:,.0f}đ quỹ phòng thân, bạn còn {idle_cash_available:,.0f}đ thảnh thơi."
-            ),
-            "recommended_amount": idle_cash_available,
-            "hold_days": 14,
-            "est_yield_delta": est_yield_14d,
-        }
-    else:
-        agent_action = {
-            "mode": "balanced",
-            "title": "Dòng tiền đang cân bằng an toàn",
-            "message": "Tiền khả dụng khớp sát lịch phải trả & mức khoanh giữ của ngành.",
-            "recommended_amount": 0.0,
-            "hold_days": 7,
-            "est_yield_delta": 0,
-        }
+    agent_action = _build_agent_action(
+        min_projected=min_projected,
+        negative_days=negative_days,
+        first_negative_date=first_negative_date,
+        ttt=ttt,
+        escrow_deposit=escrow_deposit,
+        upcoming_7d=upcoming_7d,
+        safety_buffer=safety_buffer,
+        idle_cash_available=idle_cash_available,
+        est_yield_14d=est_yield_14d,
+    )
 
     # Customer debts (ban_le)
     debts_rows = (
@@ -371,12 +581,7 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
         },
         "customer_deposits": customer_deposits,
         "cod_batches": cod_batches,
-        "forecast": {
-            "days": forecast_days,
-            "min_projected_wallet": min_projected,
-            "negative_days": negative_days,
-            "first_negative_date": first_negative_date,
-        },
+        "forecast": forecast_res,
         "vay_nhanh": {
             "transparency_score": score,
             "unlocked_limit": unlocked_limit,
@@ -527,6 +732,31 @@ def pay_payable(
     if inv.status == "paid":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Khoản này đã được thanh toán.")
 
+    if inv.account_number:
+        red = (
+            db.query(RedLabelCandidate)
+            .filter(
+                RedLabelCandidate.account_number == inv.account_number,
+                RedLabelCandidate.status == "approved",
+            )
+            .first()
+        )
+        if red is not None:
+            write_audit_log(
+                db,
+                actor_email=user.email,
+                actor_role=user.role,
+                merchant_id=merchant.id,
+                action="PAY_BLOCKED_RED_LABEL",
+                resource=f"/api/v1/cfo/invoices/{invoice_id}/pay",
+                status_code=403,
+                detail=f"Chặn thanh toán STK {inv.account_number} dính Nhãn Đỏ toàn mạng MoMo.",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Chặn thanh toán khẩn cấp: STK {inv.account_number} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red.reason}).",
+            )
+
     amt = float(inv.amount)
     wallet = float(merchant.wallet_balance)
     ttt = float(merchant.ttt_balance)
@@ -567,6 +797,7 @@ def pay_payable(
             note=f"Thanh toán {inv.invoice_code} ({inv.expense_group})",
             flow_type="cogs" if inv.expense_group in ("nguyen_lieu", "bao_bi", "moi_si", "nhap_hang", "vat_tu") else "opex",
             category=inv.expense_group,
+            is_verified_vendor=True,
             created_by_user_id=user.id,
         )
     )
@@ -926,3 +1157,306 @@ def adjust_reserve(db: Session, merchant: Merchant, user: User, payload: Reserve
     if pending:
         return settle_cod_batch(db, merchant, user, pending.id, "settle")
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không còn lô COD nào chờ đối soát.")
+
+
+def simulate_cashflow_plan(
+    db: Session,
+    merchant: Merchant,
+    steps: List[Dict[str, Any]],
+    today: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Pure deterministic re-simulator verifying whether proposed plan steps truly solve cashflow deficit."""
+    cur_date = today or get_settings().today
+    dash = get_cfo_dashboard(db, merchant, today=cur_date)
+
+    spendable = float(dash["balances"]["spendable_wallet"])
+    ttt_avail = float(dash["balances"]["ttt_balance"])
+    monthly_fixed = float(merchant.monthly_fixed_cost or 18_000_000.0)
+    unlocked_limit = float(dash["vay_nhanh"]["unlocked_limit"])
+    rev_profile = dash["forecast"].get("model_meta") or _learn_merchant_revenue_profile(db, merchant, cur_date)
+
+    sim_invoices = [dict(p) for p in dash["payables"] if p["status"] == "pending"]
+    inv_map = {int(p["id"]): p for p in sim_invoices}
+    debt_map = {int(d["id"]): dict(d) for d in dash["customer_debts"] if d["status"] == "unpaid"}
+    sim_cods = [dict(c) for c in dash["cod_batches"] if c["status"] == "pending"]
+
+    before_min = float(dash["forecast"]["min_projected_wallet"])
+    before_neg_days = int(dash["forecast"]["negative_days"])
+    before_first_neg = dash["forecast"]["first_negative_date"]
+
+    loan_used = 0.0
+    validated_steps: List[Dict[str, Any]] = []
+
+    for idx, raw_step in enumerate(steps):
+        act = str(raw_step.get("action_type", "")).strip()
+        target_id = raw_step.get("target_id")
+        req_amt = float(raw_step.get("amount") or 0.0)
+        defer_days = int(raw_step.get("defer_days") or 12)
+        defer_days = max(1, min(30, defer_days))
+
+        feasible = True
+        eff_amt = 0.0
+        impact_note = ""
+
+        if act == "withdraw_ttt":
+            eff_amt = min(ttt_avail, req_amt if req_amt > 0 else ttt_avail)
+            if eff_amt <= 0:
+                feasible = False
+                impact_note = "Túi Thần Tài không còn số dư để rút."
+            else:
+                ttt_avail -= eff_amt
+                spendable += eff_amt
+                impact_note = f"Rút {eff_amt:,.0f}đ từ Túi Thần Tài về Ví khả dụng."
+
+        elif act == "reschedule_invoice":
+            inv = inv_map.get(int(target_id)) if target_id is not None else None
+            if inv is None:
+                feasible = False
+                impact_note = "Không tìm thấy hóa đơn chờ trả khớp mã."
+            else:
+                new_due = (cur_date + timedelta(days=defer_days)).isoformat()
+                inv["due_date"] = new_due
+                eff_amt = float(inv["amount"])
+                impact_note = f"Giãn hạn '{inv['supplier_name']}' ({eff_amt:,.0f}đ) sang ngày {new_due}."
+
+        elif act == "split_invoice":
+            inv = inv_map.get(int(target_id)) if target_id is not None else None
+            if inv is None:
+                feasible = False
+                impact_note = "Không tìm thấy hóa đơn để chia kỳ thanh toán."
+            else:
+                orig_amt = float(inv["amount"])
+                pay_now = max(0.0, min(orig_amt, req_amt if req_amt > 0 else round(orig_amt * 0.4, -5)))
+                deferred_amt = orig_amt - pay_now
+                new_due = (cur_date + timedelta(days=defer_days)).isoformat()
+                inv["amount"] = pay_now
+                if deferred_amt > 0:
+                    sim_invoices.append({
+                        **inv,
+                        "id": -1000 - idx,
+                        "amount": deferred_amt,
+                        "due_date": new_due,
+                    })
+                eff_amt = deferred_amt
+                impact_note = f"Trả trước {pay_now:,.0f}đ đúng hạn, giãn {deferred_amt:,.0f}đ sang ngày {new_due}."
+
+        elif act == "collect_debt":
+            debt = debt_map.pop(int(target_id), None) if target_id is not None else None
+            if debt is None:
+                feasible = False
+                impact_note = "Không có khoản nợ khách chưa thu khớp mã."
+            else:
+                eff_amt = float(debt["amount"])
+                spendable += eff_amt
+                impact_note = f"Thu hồi công nợ '{debt['customer_name']}' (+{eff_amt:,.0f}đ vào Ví)."
+
+        elif act == "vay_nhanh":
+            avail_loan = max(0.0, unlocked_limit - loan_used)
+            eff_amt = min(avail_loan, req_amt if req_amt > 0 else avail_loan)
+            if eff_amt <= 0:
+                feasible = False
+                impact_note = "Đã hết hạn mức MoMo Vay Nhanh khả dụng."
+            else:
+                loan_used += eff_amt
+                spendable += eff_amt
+                impact_note = f"Giải ngân tạm ứng MoMo Vay Nhanh +{eff_amt:,.0f}đ (trong hạn mức {unlocked_limit:,.0f}đ)."
+
+        elif act == "cut_optional_expense":
+            inv = inv_map.get(int(target_id)) if target_id is not None else None
+            if inv is not None:
+                cut_amt = min(float(inv["amount"]), req_amt if req_amt > 0 else float(inv["amount"]))
+                inv["amount"] = max(0.0, float(inv["amount"]) - cut_amt)
+                eff_amt = cut_amt
+                impact_note = f"Cắt/hoãn khoản chi '{inv['supplier_name']}' (-{eff_amt:,.0f}đ)."
+            else:
+                feasible = False
+                impact_note = "Không tìm thấy khoản chi để cắt giảm."
+        else:
+            feasible = False
+            impact_note = f"Loại hành động chưa hỗ trợ: {act}"
+
+        validated_steps.append({
+            **raw_step,
+            "feasible": feasible,
+            "effective_amount": eff_amt,
+            "impact_note": impact_note,
+        })
+
+    # Recompute fixed itemized flag on simulated payables within 14d
+    has_itemized_fixed = any(
+        p["expense_group"] in FIXED_COST_GROUPS and (date.fromisoformat(str(p["due_date"])) - cur_date).days <= 14
+        for p in sim_invoices
+    )
+    after_proj = _project_14_days(
+        cur_date=cur_date,
+        spendable_wallet=spendable,
+        monthly_fixed=monthly_fixed,
+        has_itemized_fixed=has_itemized_fixed,
+        pending_invoices=sim_invoices,
+        pending_cods=sim_cods,
+        rev_profile=rev_profile,
+    )
+    after_min = float(after_proj["min_projected_wallet"])
+    after_neg = int(after_proj["negative_days"])
+
+    return {
+        "before": {
+            "min_projected_wallet": before_min,
+            "negative_days": before_neg_days,
+            "first_negative_date": before_first_neg,
+            "deficit_amount": max(0.0, -before_min) if before_min < 0 else 0.0,
+        },
+        "after": {
+            "min_projected_wallet": after_min,
+            "negative_days": after_neg,
+            "first_negative_date": after_proj["first_negative_date"],
+            "remaining_gap": max(0.0, -after_min) if after_min < 0 else 0.0,
+        },
+        "solves_deficit": after_min >= 0.0,
+        "improvement_amount": round(after_min - before_min),
+        "validated_steps": validated_steps,
+    }
+
+
+def apply_approved_plan(
+    db: Session,
+    merchant: Merchant,
+    user: User,
+    steps: List[Dict[str, Any]],
+    option_title: str = "",
+) -> Dict[str, Any]:
+    """Execute user-approved structured CFO plan steps against live SQLAlchemy tables."""
+    cur_date = get_settings().today
+    today_iso = cur_date.isoformat()
+    executed_notes: List[str] = []
+
+    for step in steps:
+        act = str(step.get("action_type", "")).strip()
+        target_id = step.get("target_id")
+        req_amt = float(step.get("amount") or 0.0)
+        defer_days = max(1, min(30, int(step.get("defer_days") or 12)))
+
+        if act == "withdraw_ttt":
+            ttt_now = float(merchant.ttt_balance or 0.0)
+            amt = min(ttt_now, req_amt if req_amt > 0 else ttt_now)
+            if amt > 0:
+                execute_ttt_sweep(
+                    db,
+                    merchant,
+                    user,
+                    SweepRequest(direction="out_to_wallet", amount=amt, hold_days=7, note="Thực thi kế hoạch Moni AI"),
+                )
+                executed_notes.append(f"Rút {amt:,.0f}đ từ Túi Thần Tài về Ví.")
+
+        elif act == "reschedule_invoice" and target_id is not None:
+            inv = (
+                db.query(SupplierInvoice)
+                .filter(SupplierInvoice.id == int(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
+                .first()
+            )
+            if inv is not None:
+                new_due = (cur_date + timedelta(days=defer_days)).isoformat()
+                inv.due_date = new_due
+                inv.note = f"{inv.note} [Moni AI: Thương lượng giãn hạn sang {new_due}]".strip()
+                db.commit()
+                executed_notes.append(f"Giãn hạn '{inv.supplier_name}' sang {new_due}.")
+
+        elif act == "split_invoice" and target_id is not None:
+            inv = (
+                db.query(SupplierInvoice)
+                .filter(SupplierInvoice.id == int(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
+                .first()
+            )
+            if inv is not None:
+                orig_amt = float(inv.amount)
+                pay_now = max(0.0, min(orig_amt, req_amt if req_amt > 0 else round(orig_amt * 0.4, -5)))
+                rem = orig_amt - pay_now
+                if rem > 0 and pay_now > 0:
+                    new_due = (cur_date + timedelta(days=defer_days)).isoformat()
+                    inv.amount = pay_now
+                    inv.note = f"{inv.note} [Chia đợt 1]".strip()
+                    db.add(
+                        SupplierInvoice(
+                            merchant_id=merchant.id,
+                            supplier_name=inv.supplier_name,
+                            invoice_code=f"{inv.invoice_code}-D2",
+                            amount=rem,
+                            due_date=new_due,
+                            account_number=inv.account_number,
+                            account_holder=inv.account_holder,
+                            bank_name=inv.bank_name,
+                            expense_group=inv.expense_group,
+                            note=f"Đợt 2 giãn hạn từ {inv.invoice_code}",
+                            status="pending",
+                        )
+                    )
+                    db.commit()
+                    executed_notes.append(f"Chia kỳ '{inv.supplier_name}': đợt 1 {pay_now:,.0f}đ, đợt 2 {rem:,.0f}đ ({new_due}).")
+
+        elif act == "collect_debt" and target_id is not None:
+            debt = (
+                db.query(CustomerDebt)
+                .filter(CustomerDebt.id == int(target_id), CustomerDebt.merchant_id == merchant.id, CustomerDebt.status == "unpaid")
+                .first()
+            )
+            if debt is not None:
+                collect_customer_debt(db, merchant, user, debt.id, "momo_qr")
+                executed_notes.append(f"Thu nợ khách '{debt.customer_name}' (+{float(debt.amount):,.0f}đ).")
+
+        elif act == "vay_nhanh" and req_amt > 0:
+            dash_now = get_cfo_dashboard(db, merchant, today=cur_date)
+            limit = float(dash_now["vay_nhanh"]["unlocked_limit"])
+            borrow = min(limit, req_amt)
+            if borrow > 0:
+                merchant.wallet_balance = float(merchant.wallet_balance) + borrow
+                db.add(
+                    LedgerEntry(
+                        merchant_id=merchant.id,
+                        entry_date=today_iso,
+                        entry_time="15:00",
+                        direction="in",
+                        amount=borrow,
+                        channel="momo_loan",
+                        counterparty="MoMo Vay Nhanh Nhà Bán Hàng",
+                        note=f"Giải ngân cầu nối theo kế hoạch: {option_title or 'Moni AI'}",
+                        flow_type="loan_in",
+                        category="vay_nhanh",
+                        created_by_user_id=user.id,
+                    )
+                )
+                db.commit()
+                executed_notes.append(f"Giải ngân MoMo Vay Nhanh +{borrow:,.0f}đ vào Ví Đối Tác.")
+
+        elif act == "cut_optional_expense" and target_id is not None:
+            inv = (
+                db.query(SupplierInvoice)
+                .filter(SupplierInvoice.id == int(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
+                .first()
+            )
+            if inv is not None:
+                cut_amt = min(float(inv.amount), req_amt if req_amt > 0 else float(inv.amount))
+                if cut_amt >= float(inv.amount):
+                    inv.status = "cancelled"
+                else:
+                    inv.amount = float(inv.amount) - cut_amt
+                inv.note = f"{inv.note} [Cắt giảm theo Moni AI]".strip()
+                db.commit()
+                executed_notes.append(f"Cắt giảm '{inv.supplier_name}' (-{cut_amt:,.0f}đ).")
+
+    db.refresh(merchant)
+    write_audit_log(
+        db,
+        user.email,
+        user.role,
+        "COPILOT_APPLY_PLAN",
+        "/api/v1/copilot/apply-plan",
+        200,
+        merchant.id,
+        "; ".join(executed_notes)[:400],
+    )
+    return {
+        "ok": True,
+        "executed_notes": executed_notes,
+        "message": "Đã thực thi phương án được duyệt: " + ("; ".join(executed_notes) or "Hoàn tất."),
+        "dashboard": get_cfo_dashboard(db, merchant, today=cur_date),
+    }

@@ -9,6 +9,7 @@ from .entities import (
     LedgerEntry,
     Merchant,
     RedLabelCandidate,
+    RiskEvent,
     SupplierInvoice,
     TaxFiling,
     TttTransfer,
@@ -27,6 +28,7 @@ __all__ = [
     "LearnedSender",
     "TaxFiling",
     "RedLabelCandidate",
+    "RiskEvent",
     "AuditLog",
     "IdempotencyRecord",
 ]

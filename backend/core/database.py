@@ -42,6 +42,8 @@ def init_database() -> None:
             ("merchants", "cod_pending_balance", "FLOAT NOT NULL DEFAULT 0.0"),
             ("supplier_invoices", "expense_group", "VARCHAR(48) NOT NULL DEFAULT 'moi_si'"),
             ("users", "personal_balance", "FLOAT NOT NULL DEFAULT 15000000.0"),
+            ("ledger_entries", "original_entry_id", "INTEGER"),
+            ("ledger_entries", "refund_reason", "VARCHAR(200) NOT NULL DEFAULT ''"),
         )
         with engine.begin() as conn:
             for tbl, col, ddl in migrations:

@@ -1,15 +1,25 @@
 """Aggregate API v1 router and live system module readiness catalog."""
 from __future__ import annotations
 
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
+from backend.core.config import get_settings
+from backend.core.database import get_db
 from backend.schemas.common import ModuleStatusItem
+from backend.services.audit_service import write_audit_log
+from backend.services.bootstrap_service import DEMO_MERCHANT_IDS, reset_demo_data
 
 from . import admin, auth, b2b_shield, cfo, consumer, copilot, ml_audit, staff, tax_2026
 
 api_v1_router = APIRouter(prefix="/api/v1")
+
+
+class ResetDemoRequest(BaseModel):
+    merchant_id: Optional[str] = None
 api_v1_router.include_router(auth.router)
 api_v1_router.include_router(cfo.router)
 api_v1_router.include_router(consumer.router)
@@ -50,26 +60,31 @@ def list_system_modules() -> List[ModuleStatusItem]:
         ModuleStatusItem(
             module="staff",
             title="Thu ngân Quầy (Staff POS)",
-            state="skeleton",
+            state="ready",
             allowed_roles=["staff", "owner"],
             next_endpoints=["GET /api/v1/staff/shift", "POST /api/v1/staff/sales", "POST /api/v1/staff/refunds"],
-            notes="Khung router + cách ly quyền đã sẵn sàng — Bước lắp #2.",
+            notes="Đã hoàn thiện: thu VietQR/tiền mặt liên thông Ví chủ & hoàn đơn qua L1 Mule-Trap + XGBoost.",
         ),
         ModuleStatusItem(
             module="b2b_shield",
             title="Digital Pause B2B & Quét Scam Thuế",
-            state="skeleton",
+            state="ready",
             allowed_roles=["owner"],
-            next_endpoints=["POST /api/v1/shield/vendor-check", "POST /api/v1/shield/message-check"],
-            notes="Khung router + bảng RedLabelCandidate đã sẵn sàng — Bước lắp #3.",
+            next_endpoints=[
+                "GET /api/v1/shield/overview",
+                "POST /api/v1/shield/vendor-check",
+                "POST /api/v1/shield/vendor-action",
+                "POST /api/v1/shield/message-check",
+            ],
+            notes="Đã hoàn thiện: Private Vendor Memory + Đối chiếu Sổ Thuế/CFO thật + Đẩy Nhãn Đỏ Admin.",
         ),
         ModuleStatusItem(
             module="ml_audit",
-            title="Kiểm toán Ca ML (XGBoost + TreeSHAP)",
-            state="skeleton",
+            title="Kiểm toán Ca ML (XGBoost + Exact TreeSHAP)",
+            state="ready",
             allowed_roles=["owner"],
             next_endpoints=["GET /api/v1/ml/audit", "POST /api/v1/ml/refund-lock"],
-            notes="Khung router + RBAC đã sẵn sàng — Bước lắp #4.",
+            notes="Đã hoàn thiện: Chấm điểm 8 đặc trưng nội bộ, Time/Merchant Split & Khóa hoàn tiền POS.",
         ),
         ModuleStatusItem(
             module="tax_2026",
@@ -82,18 +97,23 @@ def list_system_modules() -> List[ModuleStatusItem]:
         ModuleStatusItem(
             module="admin",
             title="Quản trị Hệ sinh thái MoMo (Admin Ops)",
-            state="skeleton",
+            state="ready",
             allowed_roles=["admin"],
-            next_endpoints=["GET /api/v1/admin/overview", "GET /api/v1/admin/red-labels", "PUT /api/v1/admin/tax-config"],
-            notes="Khung router chỉ cho phép role 'admin' — Bước lắp #6.",
+            next_endpoints=[
+                "GET /api/v1/admin/overview",
+                "GET /api/v1/admin/red-labels",
+                "POST /api/v1/admin/red-labels/{candidate_id}/decision",
+                "PUT /api/v1/admin/tax-config",
+            ],
+            notes="Đã hoàn thiện: Tổng hợp CASA, duyệt Nhãn Đỏ chặn toàn mạng & cấu hình thuế động.",
         ),
         ModuleStatusItem(
             module="copilot",
-            title="Ghi sổ Giọng nói & Copilot RAG",
-            state="skeleton",
+            title="Moni AI Cố vấn Tài chính (Qwen Structured + CFO Re-Simulator) & Ghi sổ",
+            state="ready",
             allowed_roles=["owner"],
-            next_endpoints=["POST /api/v1/copilot/quick-cash", "POST /api/v1/copilot/ask"],
-            notes="Khung router + PII Masking sẵn sàng — Bước lắp #7.",
+            next_endpoints=["POST /api/v1/copilot/ask", "POST /api/v1/copilot/apply-plan", "POST /api/v1/copilot/quick-cash"],
+            notes="Đã hoàn thiện: đối chiếu số liệu thật, so sánh phương án xử lý thiếu hụt & mô phỏng lại trước khi duyệt.",
         ),
         ModuleStatusItem(
             module="consumer",
@@ -104,3 +124,30 @@ def list_system_modules() -> List[ModuleStatusItem]:
             notes="Đã hoàn thiện kết nối 2 chiều trực tiếp từ Ví MoMo cá nhân sang CFO Hộ kinh doanh.",
         ),
     ]
+
+
+@api_v1_router.get("/system/env", tags=["System"])
+def read_system_env():
+    cfg = get_settings()
+    return {
+        "app_env": cfg.app_env,
+        "demo_reset_enabled": cfg.app_env == "development",
+        "demo_merchant_ids": list(DEMO_MERCHANT_IDS),
+    }
+
+
+@api_v1_router.post("/system/reset-demo", tags=["System"])
+def reset_demo_endpoint(
+    payload: Optional[ResetDemoRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    cfg = get_settings()
+    if cfg.app_env != "development":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ cho phép Reset dữ liệu mẫu ở chế độ development.",
+        )
+    mid = payload.merchant_id if payload is not None else None
+    res = reset_demo_data(db, merchant_id=mid)
+    write_audit_log(db, "dev-demo", "system", "RESET_DEMO_DATA", "/api/v1/system/reset-demo", 200, mid, str(res["message"]))
+    return res

@@ -1,8 +1,10 @@
-"""Bootstrap development seed across all 4 Vietnamese business groups + Consumer + Admin."""
+"""Bootstrap development seed & dev-only safe reset across 4 demo merchants + Consumer + Admin."""
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Dict, List, Optional, Sequence
 
+from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
@@ -11,16 +13,27 @@ from backend.models.entities import (
     CodBatch,
     CustomerDebt,
     CustomerDeposit,
+    IdempotencyRecord,
+    LedgerEntry,
     Merchant,
+    RedLabelCandidate,
+    RiskEvent,
     SupplierInvoice,
     TttTransfer,
     User,
 )
 
+DEMO_MERCHANT_IDS = ("cafe_moc", "taphoa_giahung", "spa_anyen", "shop_linhcod")
 
-def _upsert_merchant(db: Session, m_data: dict) -> Merchant:
+
+def _upsert_merchant(db: Session, m_data: dict, reset_existing: bool = False) -> Merchant:
     existing = db.query(Merchant).filter(Merchant.id == m_data["id"]).first()
     if existing is not None:
+        if reset_existing:
+            for k, v in m_data.items():
+                if k != "id":
+                    setattr(existing, k, v)
+            db.flush()
         return existing
     m = Merchant(**m_data)
     db.add(m)
@@ -28,8 +41,19 @@ def _upsert_merchant(db: Session, m_data: dict) -> Merchant:
     return m
 
 
-def _ensure_user(db: Session, email: str, full_name: str, password: str, role: str, merchant_id: str | None) -> None:
-    if db.query(User).filter(User.email == email).first() is not None:
+def _ensure_user(
+    db: Session,
+    email: str,
+    full_name: str,
+    password: str,
+    role: str,
+    merchant_id: str | None,
+    reset_balance: bool = False,
+) -> None:
+    existing = db.query(User).filter(User.email == email).first()
+    if existing is not None:
+        if reset_balance and role == "consumer":
+            existing.personal_balance = 15_000_000.0
         return
     db.add(
         User(
@@ -42,13 +66,12 @@ def _ensure_user(db: Session, email: str, full_name: str, password: str, role: s
     )
 
 
-def ensure_dev_seed(db: Session) -> None:
+def ensure_dev_seed(db: Session, reset_targets: Sequence[str] | None = None) -> None:
     today = get_settings().today
     today_iso = today.isoformat()
+    reset_set = set(reset_targets or ())
 
-    # 1. F&B Shop (an_uong)
-    _upsert_merchant(
-        db,
+    merchant_defs = [
         {
             "id": "cafe_moc",
             "name": "Mộc Specialty Café",
@@ -67,11 +90,6 @@ def ensure_dev_seed(db: Session) -> None:
             "escrow_deposit_balance": 0.0,
             "cod_pending_balance": 0.0,
         },
-    )
-
-    # 2. Retail / Grocery Shop (ban_le)
-    _upsert_merchant(
-        db,
         {
             "id": "taphoa_giahung",
             "name": "Tạp Hóa & Đại Lý Gia Hưng",
@@ -90,11 +108,6 @@ def ensure_dev_seed(db: Session) -> None:
             "escrow_deposit_balance": 0.0,
             "cod_pending_balance": 0.0,
         },
-    )
-
-    # 3. Service Shop (dich_vu)
-    _upsert_merchant(
-        db,
         {
             "id": "spa_anyen",
             "name": "An Yên Hair & Spa",
@@ -113,11 +126,6 @@ def ensure_dev_seed(db: Session) -> None:
             "escrow_deposit_balance": 16_500_000.0,
             "cod_pending_balance": 0.0,
         },
-    )
-
-    # 4. Online / COD Shop (online_cod)
-    _upsert_merchant(
-        db,
         {
             "id": "shop_linhcod",
             "name": "Linh Boutique Online COD",
@@ -136,17 +144,21 @@ def ensure_dev_seed(db: Session) -> None:
             "escrow_deposit_balance": 0.0,
             "cod_pending_balance": 19_210_000.0,
         },
-    )
+    ]
+    for m_def in merchant_defs:
+        _upsert_merchant(db, m_def, reset_existing=(m_def["id"] in reset_set))
     db.flush()
 
+    reset_consumer = (reset_targets is not None and len(reset_set) == len(DEMO_MERCHANT_IDS))
     _ensure_user(db, "owner@moc.vn", "Nguyễn Thu Thảo (F&B)", "Moni@2026", "owner", "cafe_moc")
     _ensure_user(db, "staff@moc.vn", "Trần Minh Anh (Thu ngân Mộc)", "Moni@2026", "staff", "cafe_moc")
     _ensure_user(db, "taphoa@giahung.vn", "Lê Thị Kim Chi (Tạp hóa)", "Moni@2026", "owner", "taphoa_giahung")
     _ensure_user(db, "spa@anyen.vn", "Phạm Ngọc Hân (Dịch vụ)", "Moni@2026", "owner", "spa_anyen")
     _ensure_user(db, "staff@anyen.vn", "Lê Thảo My (Lễ tân An Yên)", "Moni@2026", "staff", "spa_anyen")
     _ensure_user(db, "online@linhcod.vn", "Đỗ Khánh Linh (Online COD)", "Moni@2026", "owner", "shop_linhcod")
-    _ensure_user(db, "user@momo.vn", "Cô Hạnh (Khách hàng MoMo)", "Moni@2026", "consumer", None)
+    _ensure_user(db, "user@momo.vn", "Cô Hạnh (Khách hàng MoMo)", "Moni@2026", "consumer", None, reset_balance=reset_consumer)
     _ensure_user(db, "admin@momo.vn", "Quản trị viên Hệ sinh thái MoMo", "Admin@2026", "admin", None)
+    db.flush()
 
     if db.query(SupplierInvoice).filter(SupplierInvoice.merchant_id == "cafe_moc").count() == 0:
         db.add_all([
@@ -284,7 +296,7 @@ def ensure_dev_seed(db: Session) -> None:
             ),
         ])
 
-    if db.query(CustomerDebt).count() == 0:
+    if db.query(CustomerDebt).filter(CustomerDebt.merchant_id == "taphoa_giahung").count() == 0:
         db.add_all([
             CustomerDebt(
                 merchant_id="taphoa_giahung",
@@ -318,7 +330,7 @@ def ensure_dev_seed(db: Session) -> None:
             ),
         ])
 
-    if db.query(CustomerDeposit).count() == 0:
+    if db.query(CustomerDeposit).filter(CustomerDeposit.merchant_id == "spa_anyen").count() == 0:
         db.add_all([
             CustomerDeposit(
                 merchant_id="spa_anyen",
@@ -346,7 +358,7 @@ def ensure_dev_seed(db: Session) -> None:
             ),
         ])
 
-    if db.query(CodBatch).count() == 0:
+    if db.query(CodBatch).filter(CodBatch.merchant_id == "shop_linhcod").count() == 0:
         db.add_all([
             CodBatch(
                 merchant_id="shop_linhcod",
@@ -380,35 +392,247 @@ def ensure_dev_seed(db: Session) -> None:
             ),
         ])
 
-    if db.query(TttTransfer).count() == 0:
-        db.add_all([
-            TttTransfer(
+    ttt_seeds = {
+        "cafe_moc": (today - timedelta(days=7), 20_000_000.0, 14, 34_521.0, "Quét tiền thảnh thơi trước kỳ trả NCC"),
+        "taphoa_giahung": (today - timedelta(days=5), 15_000_000.0, 10, 18_493.0, "Giữ lãi Túi Thần Tài đầu tuần"),
+        "spa_anyen": (today, 12_000_000.0, 14, 20_712.0, "Tối ưu vốn lưu động tiệm Spa"),
+    }
+    for mid, (dt, amt, days, yld, note) in ttt_seeds.items():
+        if db.query(TttTransfer).filter(TttTransfer.merchant_id == mid).count() == 0:
+            db.add(
+                TttTransfer(
+                    merchant_id=mid,
+                    action_date=dt.isoformat(),
+                    direction="in_to_ttt",
+                    amount=amt,
+                    hold_days=days,
+                    est_yield=yld,
+                    note=note,
+                )
+            )
+
+    # Per-merchant LedgerEntry baseline seeding
+    staff_moc = db.query(User).filter(User.email == "staff@moc.vn").first()
+    staff_moc_id = staff_moc.id if staff_moc else None
+    staff_spa = db.query(User).filter(User.email == "staff@anyen.vn").first()
+    staff_spa_id = staff_spa.id if staff_spa else None
+
+    verified_by_merchant = {
+        "cafe_moc": [
+            (12, "Cà Phê Đà Lạt Roastery", "190344556677", "CONG TY CA PHE DA LAT", 11_800_000.0, "cogs", "nguyen_lieu"),
+            (24, "Cà Phê Đà Lạt Roastery", "190344556677", "CONG TY CA PHE DA LAT", 12_200_000.0, "cogs", "nguyen_lieu"),
+            (15, "Bao Bì Xanh Sài Gòn", "0909334455", "BAO BI XANH", 3_600_000.0, "cogs", "bao_bi"),
+        ],
+        "taphoa_giahung": [
+            (10, "Đại Lý Bia & Nước Ngọt Miền Nam", "102233445566", "CONG TY NUOC GIAI KHAT MN", 15_800_000.0, "cogs", "moi_si"),
+            (20, "Tổng Kho Gas & Vỏ Két Thủ Đức", "0918445566", "KHO GAS THU DUC", 4_000_000.0, "cogs", "coc_vo_ket"),
+        ],
+        "spa_anyen": [
+            (14, "Mỹ Phẩm Dưỡng Tóc Chính Hãng", "190377889900", "CTY MY PHAM VIET", 5_200_000.0, "cogs", "vat_tu"),
+        ],
+        "shop_linhcod": [
+            (11, "Xưởng May Gia Công Bắc Ninh", "190399001122", "XUONG MAY BAC NINH", 14_000_000.0, "cogs", "nhap_hang"),
+        ],
+    }
+    sales_profiles = {
+        "cafe_moc": (2_250_000.0, staff_moc_id, "Khách quán Mộc"),
+        "taphoa_giahung": (1_950_000.0, None, "Khách mua lẻ"),
+        "spa_anyen": (2_100_000.0, staff_spa_id, "Khách làm tóc"),
+        "shop_linhcod": (1_150_000.0, None, "Khách chuyển khoản"),
+    }
+
+    for mid in DEMO_MERCHANT_IDS:
+        if db.query(LedgerEntry).filter(LedgerEntry.merchant_id == mid).count() > 0:
+            continue
+
+        for d_ago, cname, acct, holder, amt, ftype, cat in verified_by_merchant[mid]:
+            db.add(
+                LedgerEntry(
+                    merchant_id=mid,
+                    entry_date=(today - timedelta(days=d_ago)).isoformat(),
+                    entry_time="10:15",
+                    direction="out",
+                    amount=amt,
+                    channel="bank_transfer",
+                    counterparty=cname,
+                    account_number=acct,
+                    account_holder=holder,
+                    note=f"Thanh toán định kỳ cho {cname}",
+                    flow_type=ftype,
+                    category=cat,
+                    is_verified_vendor=True,
+                )
+            )
+
+        base_amt, uid, label = sales_profiles[mid]
+        for d_ago in range(1, 15):
+            is_qr = (d_ago % 3 != 0)
+            amt = float(round(base_amt * (1.06 if d_ago % 2 == 0 else 0.94), -3))
+            db.add(
+                LedgerEntry(
+                    merchant_id=mid,
+                    entry_date=(today - timedelta(days=d_ago)).isoformat(),
+                    entry_time="15:30" if is_qr else "19:45",
+                    direction="in",
+                    amount=amt,
+                    channel="momo_qr" if is_qr else "cash",
+                    counterparty=label,
+                    account_number=f"MOMO-090{d_ago:02d}8899" if is_qr else "",
+                    account_holder="KHACH QUEN" if is_qr else "",
+                    note="Doanh thu bán hàng tổng hợp ngày",
+                    flow_type="sales_rev",
+                    category="pos_sale",
+                    shift_name="Ca chiều" if is_qr else "Ca tối",
+                    created_by_user_id=uid,
+                )
+            )
+
+        if mid == "cafe_moc":
+            order_moc_1 = LedgerEntry(
                 merchant_id="cafe_moc",
-                action_date=(today - timedelta(days=7)).isoformat(),
-                direction="in_to_ttt",
-                amount=20_000_000.0,
-                hold_days=14,
-                est_yield=34_521.0,
-                note="Quét tiền thảnh thơi trước kỳ trả NCC",
-            ),
-            TttTransfer(
-                merchant_id="taphoa_giahung",
-                action_date=(today - timedelta(days=5)).isoformat(),
-                direction="in_to_ttt",
-                amount=15_000_000.0,
-                hold_days=10,
-                est_yield=18_493.0,
-                note="Giữ lãi Túi Thần Tài đầu tuần",
-            ),
-            TttTransfer(
-                merchant_id="spa_anyen",
-                action_date=today_iso,
-                direction="in_to_ttt",
-                amount=12_000_000.0,
-                hold_days=14,
-                est_yield=20_712.0,
-                note="Tối ưu vốn lưu động tiệm Spa",
-            ),
-        ])
+                entry_date=today_iso,
+                entry_time="10:25",
+                direction="in",
+                amount=185_000.0,
+                channel="momo_qr",
+                counterparty="Anh Khoa (Bàn 04)",
+                account_number="MOMO-0901234567",
+                account_holder="TRAN DANG KHOA",
+                note="2 Cold Brew + 1 Croissant",
+                flow_type="sales_rev",
+                category="pos_sale",
+                shift_name="Ca ngày",
+                device_id="POS_CHINH_01",
+                created_by_user_id=staff_moc_id,
+            )
+            order_moc_2 = LedgerEntry(
+                merchant_id="cafe_moc",
+                entry_date=today_iso,
+                entry_time="20:40",
+                direction="in",
+                amount=240_000.0,
+                channel="momo_qr",
+                counterparty="Chị Linh (Bàn 02)",
+                account_number="MOMO-0908887766",
+                account_holder="NGUYEN THUY LINH",
+                note="4 Matcha Latte mang về",
+                flow_type="sales_rev",
+                category="pos_sale",
+                shift_name="Ca tối",
+                device_id="POS_CHINH_01",
+                created_by_user_id=staff_moc_id,
+            )
+            order_moc_3 = LedgerEntry(
+                merchant_id="cafe_moc",
+                entry_date=today_iso,
+                entry_time="21:05",
+                direction="in",
+                amount=120_000.0,
+                channel="cash",
+                counterparty="Khách vãng lai",
+                note="2 Cà phê muối tiền mặt",
+                flow_type="sales_rev",
+                category="pos_sale",
+                shift_name="Ca tối",
+                device_id="POS_CHINH_01",
+                created_by_user_id=staff_moc_id,
+            )
+            db.add_all([order_moc_1, order_moc_2, order_moc_3])
+            db.flush()
+            db.add(
+                LedgerEntry(
+                    merchant_id="cafe_moc",
+                    entry_date=(today - timedelta(days=1)).isoformat(),
+                    entry_time="21:15",
+                    direction="out",
+                    amount=65_000.0,
+                    channel="momo_qr",
+                    counterparty="Khách quen ca tối",
+                    account_number="MOMO-0901112233",
+                    account_holder="KHACH QUEN CA TOI",
+                    note="Hoàn tiền 1 ly hết topping matcha (đúng nguồn khách)",
+                    flow_type="refund",
+                    category="pos_refund",
+                    shift_name="Ca tối",
+                    device_id="POS_CHINH_01",
+                    is_refund=True,
+                    original_entry_id=order_moc_1.id,
+                    refund_reason="Hết topping matcha, hoàn đúng nguồn QR khách",
+                    created_by_user_id=staff_moc_id,
+                )
+            )
+        elif mid == "spa_anyen":
+            db.add(
+                LedgerEntry(
+                    merchant_id="spa_anyen",
+                    entry_date=today_iso,
+                    entry_time="14:15",
+                    direction="in",
+                    amount=480_000.0,
+                    channel="momo_qr",
+                    counterparty="Chị Vy",
+                    account_number="MOMO-0919223344",
+                    account_holder="LE THAO VY",
+                    note="Gội đầu thảo dược + hấp dầu",
+                    flow_type="sales_rev",
+                    category="pos_sale",
+                    shift_name="Ca chiều",
+                    device_id="POS_CHINH_01",
+                    created_by_user_id=staff_spa_id,
+                )
+            )
+
+    if db.query(RedLabelCandidate).filter(RedLabelCandidate.account_number == "999888777666").first() is None:
+        db.add(
+            RedLabelCandidate(
+                account_number="999888777666",
+                account_holder="NGUYEN VAN GIAO DICH AO",
+                impersonated_supplier="Cục Thuế / Đại Lý Giả Mạo",
+                reported_merchant_id="system_seed",
+                risk_score=98.0,
+                reason="Tài khoản đã được MoMo Ops xác minh giả mạo thu phí quyết toán & đổi STK NCC.",
+                status="approved",
+                created_at=f"{today_iso}T08:00:00",
+                updated_at=f"{today_iso}T08:00:00",
+            )
+        )
 
     db.commit()
+
+
+def reset_demo_data(db: Session, merchant_id: Optional[str] = None) -> Dict[str, object]:
+    """Reset demo shops (and Cô Hạnh when full reset) cleanly without touching user-registered shops."""
+    if merchant_id:
+        if merchant_id not in DEMO_MERCHANT_IDS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Chỉ cho phép đặt lại 4 hộ kinh doanh mẫu; quán người dùng tự đăng ký luôn được bảo toàn.",
+            )
+        targets: List[str] = [merchant_id]
+    else:
+        targets = list(DEMO_MERCHANT_IDS)
+
+    for model in (RiskEvent, LedgerEntry, SupplierInvoice, CustomerDebt, CustomerDeposit, CodBatch, TttTransfer):
+        db.query(model).filter(model.merchant_id.in_(targets)).delete(synchronize_session=False)
+
+    # Clear idempotency keys belonging to target demo shops
+    all_idems = db.query(IdempotencyRecord).all()
+    for rec in all_idems:
+        if any(mid in rec.scope for mid in targets):
+            db.delete(rec)
+
+    red_reporters = list(targets)
+    if merchant_id is None:
+        red_reporters.append("system_seed")
+    db.query(RedLabelCandidate).filter(RedLabelCandidate.reported_merchant_id.in_(red_reporters)).delete(
+        synchronize_session=False
+    )
+
+    db.flush()
+    ensure_dev_seed(db, reset_targets=targets)
+    msg = (
+        f"Đã khôi phục toàn bộ dữ liệu mẫu ban đầu ({len(targets)} quán + Cô Hạnh)!"
+        if merchant_id is None
+        else f"Đã đặt lại số dư & hóa đơn mẫu cho quán '{merchant_id}'."
+    )
+    return {"ok": True, "reset_merchants": targets, "message": msg}

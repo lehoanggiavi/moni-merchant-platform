@@ -371,6 +371,101 @@ class IndustryCfoTestCase(unittest.TestCase):
         finally:
             db.close()
 
+    def test_08_critical_deficit_never_reports_safe_and_plan_resimulation(self) -> None:
+        from backend.api.v1.cfo import add_invoice, read_cfo_dashboard, sweep_ttt
+        from backend.api.v1.copilot import apply_plan_endpoint, ask_copilot, parse_quick_cash
+        from backend.schemas.cfo import PayableCreateRequest, SweepRequest
+        from backend.schemas.copilot import ApplyPlanRequest, CopilotAskRequest, PlanStepSchema, QuickCashRequest
+
+        db = self.db_mod.SessionLocal()
+        try:
+            fb_user = self._get_user(db, "owner@moc.vn")
+
+            # 1. Reproduce user bug: add 200M payable + drain remaining TTT -> forecast MUST be negative
+            add_invoice(
+                payload=PayableCreateRequest(
+                    supplier_name="Máy Pha Espresso Công Nghiệp 200tr",
+                    amount=200_000_000,
+                    expense_group="mat_bang",
+                ),
+                user=fb_user,
+                db=db,
+            )
+
+            # Check partial TTT first (ttt > 0 but < deficit)
+            dash_partial = read_cfo_dashboard(user=fb_user, db=db)
+            self.assertLess(dash_partial["forecast"]["min_projected_wallet"], 0)
+            if dash_partial["balances"]["ttt_balance"] > 0 and dash_partial["balances"]["ttt_balance"] < abs(dash_partial["forecast"]["min_projected_wallet"]):
+                self.assertEqual(dash_partial["agent_action"]["mode"], "critical_deficit_partial_ttt")
+                self.assertEqual(dash_partial["agent_action"]["severity"], "danger")
+                self.assertGreater(dash_partial["agent_action"]["remaining_gap_after_ttt"], 0)
+
+            # Drain 100% of remaining TTT
+            rem_ttt = dash_partial["balances"]["ttt_balance"]
+            if rem_ttt > 0:
+                sweep_ttt(
+                    payload=SweepRequest(direction="out_to_wallet", amount=rem_ttt, hold_days=7),
+                    x_idempotency_key="drain-all-ttt-test",
+                    user=fb_user,
+                    db=db,
+                )
+
+            dash_zero_ttt = read_cfo_dashboard(user=fb_user, db=db)
+            self.assertEqual(dash_zero_ttt["balances"]["ttt_balance"], 0.0)
+            self.assertLess(dash_zero_ttt["forecast"]["min_projected_wallet"], 0.0)
+            self.assertEqual(dash_zero_ttt["agent_action"]["mode"], "critical_deficit")
+            self.assertEqual(dash_zero_ttt["agent_action"]["severity"], "danger")
+            self.assertNotIn("an toàn", dash_zero_ttt["agent_action"]["title"].lower())
+            self.assertEqual(dash_zero_ttt["forecast"]["model_meta"]["method"], "historical_ewma_dow")
+
+            # 2. Hybrid Planner proposes verified multi-option plans & re-simulates each option
+            plan_res = ask_copilot(
+                payload=CopilotAskRequest(question="Tuần tới trả lương và nhập hàng, xử lý khoản âm 200tr sao cho không hụt?"),
+                user=fb_user,
+                db=db,
+            )
+            self.assertTrue(plan_res["ok"])
+            self.assertGreater(len(plan_res["options"]), 0)
+            best_opt = plan_res["options"][0]
+            self.assertIn("simulation", best_opt)
+            self.assertTrue(best_opt["simulation"]["solves_deficit"])
+            self.assertGreaterEqual(best_opt["simulation"]["after"]["min_projected_wallet"], 0.0)
+
+            # 3. Apply the approved plan -> verify live CFO deficit is resolved!
+            steps_req = [
+                PlanStepSchema(
+                    priority=s["priority"],
+                    action_type=s["action_type"],
+                    target_id=s.get("target_id"),
+                    amount=s.get("amount"),
+                    defer_days=s.get("defer_days"),
+                    deadline=s.get("deadline", ""),
+                    why=s.get("why", ""),
+                )
+                for s in best_opt["steps"]
+                if s.get("feasible", True)
+            ]
+            applied = apply_plan_endpoint(
+                payload=ApplyPlanRequest(option_title=best_opt["title"], steps=steps_req),
+                user=fb_user,
+                db=db,
+            )
+            self.assertTrue(applied["ok"])
+            self.assertGreaterEqual(applied["dashboard"]["forecast"]["min_projected_wallet"], 0.0)
+
+            # 4. Voice Quick Cash updates live wallet & ledger
+            w_before_qc = applied["dashboard"]["balances"]["wallet_balance"]
+            qc_res = parse_quick_cash(
+                payload=QuickCashRequest(utterance="Bán cà phê 1tr8 QR"),
+                user=fb_user,
+                db=db,
+            )
+            self.assertTrue(qc_res["ok"])
+            self.assertEqual(qc_res["amount"], 1_800_000.0)
+            self.assertEqual(qc_res["dashboard"]["balances"]["wallet_balance"], w_before_qc + 1_800_000.0)
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

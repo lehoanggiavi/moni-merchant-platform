@@ -1,0 +1,25 @@
+{
+  "seed": 2026,
+  "external_drop_folder": "E:\\MomoTalents2027\\moni-merchant-platform\\ml_pipeline\\data\\external",
+  "datasets": {
+    "refund_pos_dataset.csv": {
+      "rows": 12575,
+      "fraud": 668,
+      "hard_negatives": 1872
+    },
+    "b2b_vendor_dataset.csv": {
+      "rows": 7200,
+      "fraud": 463,
+      "hard_negatives": 997
+    },
+    "vn_scam_messages_dataset.csv": {
+      "rows": 2400,
+      "fraud": 1260,
+      "hard_negatives": 600
+    }
+  },
+  "design_notes": [
+    "Normal business operation generated first, followed by Hard Negatives (~14-25%) and multi-signal fraud (~6-8%).",
+    "No single-column time-of-day shortcut (hour >= 22 is heavily represented in valid F&B Hard Negatives)."
+  ]
+}
