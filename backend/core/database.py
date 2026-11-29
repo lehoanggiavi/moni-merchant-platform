@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -31,10 +31,24 @@ def reconfigure_database(db_url: str) -> None:
 
 
 def init_database() -> None:
-    """Create all declared tables if they do not yet exist."""
+    """Create all declared tables and apply safe column additions for existing SQLite DBs."""
     from backend.models import entities  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    if str(engine.url).startswith("sqlite"):
+        inspector = inspect(engine)
+        migrations = (
+            ("merchants", "escrow_deposit_balance", "FLOAT NOT NULL DEFAULT 0.0"),
+            ("merchants", "cod_pending_balance", "FLOAT NOT NULL DEFAULT 0.0"),
+            ("supplier_invoices", "expense_group", "VARCHAR(48) NOT NULL DEFAULT 'moi_si'"),
+            ("users", "personal_balance", "FLOAT NOT NULL DEFAULT 15000000.0"),
+        )
+        with engine.begin() as conn:
+            for tbl, col, ddl in migrations:
+                if inspector.has_table(tbl):
+                    existing = {c["name"] for c in inspector.get_columns(tbl)}
+                    if col not in existing:
+                        conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col} {ddl}"))
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -1,0 +1,79 @@
+{
+  "an_uong": {
+    "code": "an_uong",
+    "label": "Quán Cà phê / Ăn uống (F&B)",
+    "short_label": "F&B / Cà phê",
+    "badge_color": "#a50064",
+    "features": {
+      "customer_debt_book": false,
+      "staff_pos_enabled": true,
+      "deposit_escrow": false,
+      "cod_pending_bucket": false
+    },
+    "payable_groups": [
+      { "code": "nguyen_lieu", "label": "Nguyên liệu", "icon": "☕" },
+      { "code": "bao_bi", "label": "Bao bì / Ly túi", "icon": "🥤" },
+      { "code": "luong", "label": "Lương nhân viên", "icon": "🧑‍🍳" },
+      { "code": "mat_bang", "label": "Mặt bằng & Điện nước", "icon": "🏪" }
+    ],
+    "reserve_label": "Quỹ phòng thân & Lương nhân viên",
+    "cashflow_note": "Thu ngay 100% tại quầy — ẩn sổ nợ khách lẻ, chia rõ 4 nhóm chi vận hành F&B."
+  },
+  "ban_le": {
+    "code": "ban_le",
+    "label": "Tạp hóa / Bán lẻ / Đại lý",
+    "short_label": "Tạp hóa / Bán lẻ",
+    "badge_color": "#059669",
+    "features": {
+      "customer_debt_book": true,
+      "staff_pos_enabled": false,
+      "deposit_escrow": false,
+      "cod_pending_bucket": false
+    },
+    "payable_groups": [
+      { "code": "moi_si", "label": "Mối bỏ sỉ", "icon": "📦" },
+      { "code": "coc_vo_ket", "label": "Cọc vỏ két / Gas", "icon": "🍾" },
+      { "code": "mat_bang", "label": "Mặt bằng & Điện nước", "icon": "🏪" }
+    ],
+    "reserve_label": "Quỹ phòng thân nhập hàng gối đầu",
+    "cashflow_note": "Quản lý công nợ 2 chiều: Phải trả mối sỉ & Sổ khách mua chịu kèm nút nhắc nợ MoMo."
+  },
+  "dich_vu": {
+    "code": "dich_vu",
+    "label": "Dịch vụ (Tiệm tóc, Spa, Sửa xe, Giặt ủi)",
+    "short_label": "Dịch vụ",
+    "badge_color": "#2563eb",
+    "features": {
+      "customer_debt_book": false,
+      "staff_pos_enabled": true,
+      "deposit_escrow": true,
+      "cod_pending_bucket": false
+    },
+    "payable_groups": [
+      { "code": "luong_tho", "label": "Lương & Hoa hồng thợ", "icon": "💇" },
+      { "code": "vat_tu", "label": "Vật tư tiêu hao", "icon": "🧴" },
+      { "code": "mat_bang", "label": "Mặt bằng & Tiện ích", "icon": "🏪" }
+    ],
+    "reserve_label": "Tiền cọc / Gói trả trước của khách (Khoanh riêng)",
+    "cashflow_note": "Khoanh riêng tiền cọc khách & quỹ lương thợ để chủ tiệm không tiêu lạm vào tiền chưa thực hiện dịch vụ."
+  },
+  "online_cod": {
+    "code": "online_cod",
+    "label": "Bán Online / Giao hàng thu hộ (COD)",
+    "short_label": "Online / COD",
+    "badge_color": "#d97706",
+    "features": {
+      "customer_debt_book": false,
+      "staff_pos_enabled": false,
+      "deposit_escrow": false,
+      "cod_pending_bucket": true
+    },
+    "payable_groups": [
+      { "code": "nhap_hang", "label": "Nhập hàng xưởng", "icon": "📦" },
+      { "code": "phi_ship_quang_cao", "label": "Phí ship & Quảng cáo", "icon": "🚚" },
+      { "code": "kho_bai", "label": "Kho bãi & Đóng gói", "icon": "🏬" }
+    ],
+    "reserve_label": "Quỹ phòng thân bù phí hoàn đơn COD",
+    "cashflow_note": "Tách bạch tiền thực trong Ví vs tiền COD sàn/đơn vị vận chuyển đang giữ 3–7 ngày."
+  }
+}

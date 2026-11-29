@@ -27,6 +27,7 @@ class Settings:
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = int(os.environ.get("JWT_EXPIRE_MINUTES", "480"))
     tax_config_path: Path = ROOT_DIR / "config" / "tax_2026.json"
+    industry_profiles_path: Path = ROOT_DIR / "config" / "industry_profiles.json"
 
     @property
     def today(self) -> date:

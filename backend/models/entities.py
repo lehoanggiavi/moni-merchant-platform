@@ -40,6 +40,8 @@ class Merchant(Base):
     momo_qr_ratio: Mapped[float] = mapped_column(Float, default=0.65, nullable=False)
     avg_daily_revenue: Mapped[float] = mapped_column(Float, default=2_500_000.0, nullable=False)
     monthly_fixed_cost: Mapped[float] = mapped_column(Float, default=18_000_000.0, nullable=False)
+    escrow_deposit_balance: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    cod_pending_balance: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
@@ -50,8 +52,9 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(180), unique=True, index=True, nullable=False)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
-    role: Mapped[str] = mapped_column(String(24), nullable=False)  # owner | staff | admin
+    role: Mapped[str] = mapped_column(String(24), nullable=False)  # owner | staff | consumer | admin
     merchant_id: Mapped[Optional[str]] = mapped_column(ForeignKey("merchants.id"), nullable=True)
+    personal_balance: Mapped[float] = mapped_column(Float, default=15_000_000.0, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
@@ -93,6 +96,7 @@ class SupplierInvoice(Base):
     account_number: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     account_holder: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     bank_name: Mapped[str] = mapped_column(String(80), default="MoMo / VietQR", nullable=False)
+    expense_group: Mapped[str] = mapped_column(String(48), default="moi_si", nullable=False)
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
     paid_date: Mapped[str] = mapped_column(String(16), default="", nullable=False)
@@ -179,4 +183,56 @@ class IdempotencyRecord(Base):
     scope: Mapped[str] = mapped_column(String(64), nullable=False)
     status_code: Mapped[int] = mapped_column(Integer, nullable=False)
     response_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class CustomerDebt(Base):
+    """Customer credit-tab ledger (mainly for Retail / Grocery shops selling on tab)."""
+
+    __tablename__ = "customer_debts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True, nullable=False)
+    customer_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    customer_phone: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    due_date: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="unpaid", nullable=False)  # unpaid | paid
+    payment_link_code: Mapped[str] = mapped_column(String(48), default="", nullable=False)
+    paid_date: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class CustomerDeposit(Base):
+    """Itemized customer deposits / prepaid service packages locked in escrow (Service industry)."""
+
+    __tablename__ = "customer_deposits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True, nullable=False)
+    customer_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    service_name: Mapped[str] = mapped_column(String(180), nullable=False)
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    appt_date: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="holding", nullable=False)  # holding | completed | refunded
+    settled_date: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class CodBatch(Base):
+    """Pending COD settlements from e-commerce platforms / couriers (Online COD industry)."""
+
+    __tablename__ = "cod_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True, nullable=False)
+    platform_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    order_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    gross_amount: Mapped[float] = mapped_column(Float, nullable=False)
+    fee_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    net_amount: Mapped[float] = mapped_column(Float, nullable=False)
+    expected_date: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)  # pending | settled | returned
+    settled_date: Mapped[str] = mapped_column(String(16), default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

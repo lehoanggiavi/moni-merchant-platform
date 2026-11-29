@@ -10,6 +10,8 @@
   --line: #e5e7eb;
   --emerald: #059669;
   --amber: #d97706;
+  --crimson: #dc2626;
+  --blue: #2563eb;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -65,6 +67,21 @@ html, body {
   flex: 1;
   overflow-y: auto;
   padding-bottom: 84px;
+}
+
+.toast {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 50;
+  background: #1f2430;
+  color: #fff;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
 }
 
 /* MoMo Curved Pink Header */
@@ -148,61 +165,88 @@ html, body {
 
 .seg-btn {
   flex: 1;
-  min-height: 38px;
+  min-height: 36px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   font-family: inherit;
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--muted);
   cursor: pointer;
 }
 
 .seg-btn.active { background: #fff; color: var(--momo-magenta); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06); }
 
-.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 11px; }
-.field label { font-size: 12px; font-weight: 600; color: #374151; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.field label { font-size: 11.5px; font-weight: 600; color: #374151; }
 .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 .input {
   width: 100%;
-  min-height: 42px;
-  padding: 9px 12px;
+  min-height: 40px;
+  padding: 8px 11px;
   border: 1px solid #d1d5db;
-  border-radius: 12px;
+  border-radius: 11px;
   font-family: inherit;
   font-size: 13px;
 }
 
 .btn-momo {
   min-height: 44px;
-  padding: 10px 16px;
+  padding: 10px 14px;
   border: 0;
   border-radius: 14px;
   background: linear-gradient(135deg, var(--momo-pink), var(--momo-magenta));
   color: #fff;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 6px 16px rgba(165, 0, 100, 0.25);
+  box-shadow: 0 6px 16px rgba(165, 0, 100, 0.22);
+}
+
+.btn-emerald {
+  min-height: 42px;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--emerald);
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .btn-outline-sm {
-  min-height: 34px;
-  padding: 5px 11px;
+  min-height: 32px;
+  padding: 5px 10px;
   border-radius: 10px;
   border: 1px solid #d1d5db;
   background: #fff;
   color: var(--ink);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-sm-momo {
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--momo-magenta);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .btn-full { width: 100%; }
+.btn-row { display: flex; gap: 7px; flex-wrap: wrap; }
 
 .quick-switch-card {
   background: var(--momo-blush);
@@ -215,16 +259,22 @@ html, body {
 .quick-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .qchip {
-  min-height: 34px;
-  padding: 5px 10px;
+  min-height: 33px;
+  padding: 5px 9px;
   border-radius: 999px;
   border: 1px solid var(--momo-border);
   background: #fff;
   color: var(--momo-magenta);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.qchip.active {
+  background: var(--momo-magenta);
+  color: #fff;
+  border-color: var(--momo-magenta);
 }
 
 .feedback {
@@ -236,7 +286,6 @@ html, body {
   color: #991b1b;
 }
 
-/* Header Action Pill */
 .head-logout {
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(255, 255, 255, 0.16);
@@ -248,6 +297,40 @@ html, body {
   font-weight: 700;
   cursor: pointer;
 }
+
+/* Formula & Callouts */
+.formula-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.formula-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+}
+
+.formula-total {
+  border-top: 1px dashed #cbd5e1;
+  margin-top: 4px;
+  padding-top: 6px;
+  font-weight: 800;
+  color: var(--emerald);
+  font-size: 13.5px;
+}
+
+.callout {
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.callout-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+.callout-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+.callout-blue { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; }
 
 /* Moni Contextual Bar */
 .moni-pill {
@@ -315,7 +398,35 @@ html, body {
   line-height: 1.2;
 }
 
-/* Empty State Slot Placeholders */
+/* List Items & Group Grid */
+.group-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.group-chip {
+  text-align: left;
+  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.group-chip.active {
+  background: var(--momo-blush);
+  border-color: var(--momo-pink);
+}
+
+.list-item {
+  padding: 9px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+.list-item:last-child { border-bottom: 0; padding-bottom: 0; }
+
 .slot-empty {
   border: 1.5px dashed #d1d5db;
   background: #fafbfd;
@@ -334,6 +445,8 @@ html, body {
 }
 .badge-pink { background: var(--momo-blush); color: var(--momo-magenta); }
 .badge-ok { background: #ecfdf5; color: var(--emerald); }
+.badge-warn { background: #fffbeb; color: var(--amber); }
+.badge-danger { background: #fef2f2; color: var(--crimson); }
 
 /* MoMo 5-Tab Bottom Bar */
 .momo-bottom-nav {

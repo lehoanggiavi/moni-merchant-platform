@@ -11,6 +11,10 @@ function setToken(tok) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+function newIdempotencyKey(prefix = "moni") {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 async function apiRequest(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   const token = getToken();

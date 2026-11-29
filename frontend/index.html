@@ -13,6 +13,8 @@
   <!-- MOBILE STAGE (Login/Register + Owner Phone + Staff Phone) -->
   <main id="mobileStage" class="mobile-stage">
     <div class="phone-frame">
+      <div id="toastBanner" class="toast hidden" role="status" aria-live="polite"></div>
+
       <!-- Auth View inside Mobile Phone -->
       <div id="authView" class="phone-viewport" style="padding-bottom:20px">
         <div class="momo-curved-head auth-head">
@@ -21,7 +23,7 @@
             <span>Đối Tác · Moni AI</span>
           </div>
           <h1>Moni Merchant</h1>
-          <p>Trợ lý CFO, Chống lừa đảo &amp; Thuế 2026 dành cho Hộ Kinh Doanh</p>
+          <p>CFO Thông minh theo Ngành · Chống lừa đảo &amp; Sổ Thuế 2026</p>
         </div>
 
         <div class="phone-body">
@@ -48,11 +50,12 @@
               <div class="field"><label>Tên cửa hàng</label><input id="regShop" class="input" required placeholder="VD: Tiệm Bánh Bơ Sữa" /></div>
               <div class="row-2">
                 <div class="field">
-                  <label>Ngành nghề</label>
+                  <label>Nhóm ngành</label>
                   <select id="regIndustry" class="input">
-                    <option value="ban_le">Bán lẻ / Tạp hóa</option>
-                    <option value="an_uong">F&amp;B / Ăn uống</option>
-                    <option value="dich_vu">Dịch vụ</option>
+                    <option value="an_uong">☕ F&amp;B / Cà phê</option>
+                    <option value="ban_le">🏪 Tạp hóa / Bán lẻ</option>
+                    <option value="dich_vu">💇 Dịch vụ / Spa</option>
+                    <option value="online_cod">📦 Bán Online / COD</option>
                   </select>
                 </div>
                 <div class="field"><label>Thành phố</label><input id="regCity" class="input" value="TP.HCM" /></div>
@@ -66,10 +69,16 @@
           </div>
 
           <div class="quick-switch-card">
-            <div class="quick-label">Vào nhanh theo vai trò thử nghiệm</div>
+            <div class="quick-label">🏪 4 Nhóm Hộ Kinh Doanh (Nhân viên nằm trong F&amp;B &amp; Dịch vụ)</div>
+            <div class="quick-chips" style="margin-bottom:10px">
+              <button class="qchip" type="button" onclick="quickLogin('owner@moc.vn','Moni@2026')">☕ F&amp;B (Mộc)</button>
+              <button class="qchip" type="button" onclick="quickLogin('taphoa@giahung.vn','Moni@2026')">🏪 Tạp hóa (Gia Hưng)</button>
+              <button class="qchip" type="button" onclick="quickLogin('spa@anyen.vn','Moni@2026')">💇 Dịch vụ (An Yên)</button>
+              <button class="qchip" type="button" onclick="quickLogin('online@linhcod.vn','Moni@2026')">📦 Online COD (Linh)</button>
+            </div>
+            <div class="quick-label">🙋 Khách hàng &amp; Hệ sinh thái MoMo</div>
             <div class="quick-chips">
-              <button class="qchip" type="button" onclick="quickLogin('owner@moc.vn','Moni@2026')">👤 Chủ quán</button>
-              <button class="qchip" type="button" onclick="quickLogin('staff@moc.vn','Moni@2026')">🧑‍🍳 Nhân viên</button>
+              <button class="qchip" type="button" onclick="quickLogin('user@momo.vn','Moni@2026')">🛍️ Khách dùng MoMo</button>
               <button class="qchip" type="button" onclick="quickLogin('admin@momo.vn','Admin@2026')">🏢 Admin MoMo</button>
             </div>
           </div>

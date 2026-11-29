@@ -12,11 +12,13 @@ from backend.core.security import (
     create_access_token,
     get_current_user,
     hash_password,
+    require_roles,
     verify_password,
 )
 from backend.models.entities import Merchant, User
 from backend.schemas.common import LoginRequest, RegisterRequest, TokenResponse, UserProfile
 from backend.services.audit_service import write_audit_log
+from backend.services.cfo_service import get_industry_profile
 
 router = APIRouter(prefix="/auth", tags=["1. Auth & RBAC (Ready)"])
 
@@ -122,3 +124,54 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
 @router.get("/me", response_model=UserProfile)
 def get_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> UserProfile:
     return _build_profile(db, current_user)
+
+
+@router.post("/switch-staff-mode", response_model=TokenResponse)
+def switch_to_staff_mode(
+    owner_user: User = Depends(require_roles("owner")),
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """Allow an Owner whose industry supports Staff POS to lock screen into scoped Staff JWT."""
+    if not owner_user.merchant_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Tài khoản chưa gắn hộ kinh doanh.")
+    merchant = db.query(Merchant).filter(Merchant.id == owner_user.merchant_id).first()
+    if merchant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hộ kinh doanh.")
+
+    profile = get_industry_profile(merchant.industry)
+    if not profile.get("features", {}).get("staff_pos_enabled", False):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nhóm ngành này mặc định chủ tự đứng quầy, chưa bật Chế độ Nhân viên.",
+        )
+
+    staff_user = (
+        db.query(User)
+        .filter(User.merchant_id == merchant.id, User.role == "staff", User.is_active.is_(True))
+        .first()
+    )
+    if staff_user is None:
+        staff_email = f"staff.{merchant.id}@moni.local"
+        staff_user = User(
+            email=staff_email,
+            full_name=f"Thu ngân {merchant.name}",
+            password_hash=hash_password(secrets.token_hex(12)),
+            role="staff",
+            merchant_id=merchant.id,
+        )
+        db.add(staff_user)
+        db.commit()
+        db.refresh(staff_user)
+
+    write_audit_log(
+        db,
+        actor_email=owner_user.email,
+        actor_role=owner_user.role,
+        merchant_id=merchant.id,
+        action="SWITCH_TO_STAFF_MODE",
+        resource="/api/v1/auth/switch-staff-mode",
+        status_code=200,
+        detail=f"Giao máy sang chế độ nhân viên ({staff_user.email})",
+    )
+    token = create_access_token(subject=staff_user.email, role="staff", merchant_id=merchant.id)
+    return TokenResponse(access_token=token, user=_build_profile(db, staff_user))

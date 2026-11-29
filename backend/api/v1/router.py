@@ -7,11 +7,12 @@ from fastapi import APIRouter
 
 from backend.schemas.common import ModuleStatusItem
 
-from . import admin, auth, b2b_shield, cfo, copilot, ml_audit, staff, tax_2026
+from . import admin, auth, b2b_shield, cfo, consumer, copilot, ml_audit, staff, tax_2026
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(auth.router)
 api_v1_router.include_router(cfo.router)
+api_v1_router.include_router(consumer.router)
 api_v1_router.include_router(staff.router)
 api_v1_router.include_router(b2b_shield.router)
 api_v1_router.include_router(ml_audit.router)
@@ -34,11 +35,17 @@ def list_system_modules() -> List[ModuleStatusItem]:
         ),
         ModuleStatusItem(
             module="cfo",
-            title="Dòng tiền CFO, Túi Thần Tài & Vay Nhanh",
-            state="skeleton",
+            title="Dòng tiền CFO thích ứng Ngành, Túi Thần Tài & Vay Nhanh",
+            state="ready",
             allowed_roles=["owner"],
-            next_endpoints=["GET /api/v1/cfo/dashboard", "POST /api/v1/cfo/sweep", "GET /api/v1/cfo/invoices"],
-            notes="Khung router + RBAC đã sẵn sàng — Bước lắp #1.",
+            next_endpoints=[
+                "GET /api/v1/cfo/dashboard",
+                "POST /api/v1/cfo/sweep",
+                "POST /api/v1/cfo/invoices",
+                "POST /api/v1/cfo/customer-debts",
+                "POST /api/v1/cfo/reserve",
+            ],
+            notes="Đã hoàn thiện (Bước #1): công thức Tiền thảnh thơi chung + hiển thị riêng cho F&B, Tạp hóa, Dịch vụ & Online COD.",
         ),
         ModuleStatusItem(
             module="staff",
@@ -87,5 +94,13 @@ def list_system_modules() -> List[ModuleStatusItem]:
             allowed_roles=["owner"],
             next_endpoints=["POST /api/v1/copilot/quick-cash", "POST /api/v1/copilot/ask"],
             notes="Khung router + PII Masking sẵn sàng — Bước lắp #7.",
+        ),
+        ModuleStatusItem(
+            module="consumer",
+            title="Khách hàng MoMo (Quét QR · Trả nợ Tạp hóa · Đặt cọc Dịch vụ)",
+            state="ready",
+            allowed_roles=["consumer"],
+            next_endpoints=["GET /api/v1/consumer/home", "POST /api/v1/consumer/qr-pay", "POST /api/v1/consumer/pay-debt/{id}", "POST /api/v1/consumer/deposit"],
+            notes="Đã hoàn thiện kết nối 2 chiều trực tiếp từ Ví MoMo cá nhân sang CFO Hộ kinh doanh.",
         ),
     ]

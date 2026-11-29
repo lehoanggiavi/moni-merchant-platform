@@ -74,6 +74,7 @@ class ScaffoldTestCase(unittest.TestCase):
             for email, pwd, expected_role in (
                 ("owner@moc.vn", "Moni@2026", "owner"),
                 ("staff@moc.vn", "Moni@2026", "staff"),
+                ("user@momo.vn", "Moni@2026", "consumer"),
                 ("admin@momo.vn", "Admin@2026", "admin"),
             ):
                 tok_resp = login(LoginRequest(email=email, password=pwd), db)
@@ -121,7 +122,8 @@ class ScaffoldTestCase(unittest.TestCase):
 
     def test_04_strict_rbac_guards_and_skeleton_stubs(self) -> None:
         from backend.api.v1.admin import admin_status, get_admin_overview
-        from backend.api.v1.cfo import cfo_status, get_cfo_dashboard
+        from backend.api.v1.cfo import cfo_status
+        from backend.api.v1.ml_audit import get_ml_audit
         from backend.api.v1.staff import create_pos_sale, staff_status
         from backend.core.database import SessionLocal
         from backend.core.security import get_current_user, require_roles
@@ -156,12 +158,12 @@ class ScaffoldTestCase(unittest.TestCase):
             self.assertEqual(e3.exception.status_code, 403)
 
             # Authorized checks
-            self.assertEqual(cfo_status(user=owner_guard(current_user=owner_u)).state, "skeleton")
+            self.assertEqual(cfo_status(user=owner_guard(current_user=owner_u)).state, "ready")
             self.assertEqual(staff_status(user=staff_guard(current_user=staff_u)).state, "skeleton")
             self.assertEqual(admin_status(user=admin_guard(current_user=admin_u)).state, "skeleton")
 
             # Action stubs raise 501 Not Implemented
-            for fn, usr in ((get_cfo_dashboard, owner_u), (create_pos_sale, staff_u), (get_admin_overview, admin_u)):
+            for fn, usr in ((get_ml_audit, owner_u), (create_pos_sale, staff_u), (get_admin_overview, admin_u)):
                 with self.assertRaises(HTTPException) as stub_err:
                     fn(user=usr)
                 self.assertEqual(stub_err.exception.status_code, 501)

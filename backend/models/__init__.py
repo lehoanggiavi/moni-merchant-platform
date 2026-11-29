@@ -1,6 +1,9 @@
 """ORM entity models package."""
 from .entities import (
     AuditLog,
+    CodBatch,
+    CustomerDebt,
+    CustomerDeposit,
     IdempotencyRecord,
     LearnedSender,
     LedgerEntry,
@@ -17,6 +20,9 @@ __all__ = [
     "User",
     "LedgerEntry",
     "SupplierInvoice",
+    "CustomerDebt",
+    "CustomerDeposit",
+    "CodBatch",
     "TttTransfer",
     "LearnedSender",
     "TaxFiling",
