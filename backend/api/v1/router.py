@@ -13,7 +13,7 @@ from backend.schemas.common import ModuleStatusItem
 from backend.services.audit_service import write_audit_log
 from backend.services.bootstrap_service import DEMO_MERCHANT_IDS, reset_demo_data
 
-from . import admin, auth, b2b_shield, cfo, consumer, copilot, ml_audit, staff, tax_2026
+from . import admin, auth, b2b_shield, cfo, consumer, copilot, ml_audit, sono, sono_demo, staff, tax_2026
 
 api_v1_router = APIRouter(prefix="/api/v1")
 
@@ -29,6 +29,8 @@ api_v1_router.include_router(ml_audit.router)
 api_v1_router.include_router(tax_2026.router)
 api_v1_router.include_router(admin.router)
 api_v1_router.include_router(copilot.router)
+api_v1_router.include_router(sono.router)  # Sổ Nợ hai phía (/api/v1/sono)
+api_v1_router.include_router(sono_demo.router)  # phiên demo riêng + thu câu thực địa
 
 
 @api_v1_router.get("/system/modules", response_model=List[ModuleStatusItem], tags=["System"])

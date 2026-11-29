@@ -1,0 +1,13 @@
+# Không bao giờ đưa bí mật, dữ liệu local hay tài liệu nội bộ vào image
+.env
+.env.*
+!.env.example
+instance/
+*.db
+.git/
+.pytest_cache/
+__pycache__/
+**/__pycache__/
+CLAUDE.md
+Mo*Ta*San*Pham*.md
+.claude/

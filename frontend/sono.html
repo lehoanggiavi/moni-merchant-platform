@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Moni Merchant CFO · Công nợ hai chiều</title>
+  <link rel="stylesheet" href="/static/fonts/be-vietnam-pro.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%224%22 fill=%22%23a50064%22/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+  <link rel="stylesheet" href="/static/css/sono-views.css" />
+  <link rel="stylesheet" href="/static/css/sono.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">Moni</span>
+      <div>
+        <h1>Công nợ hai chiều</h1>
+        <p>Bên trái là ví của khách, bên phải là quầy của chủ quán. Thao tác ở một bên, bên kia cập nhật ngay.</p>
+      </div>
+    </div>
+    <div class="row-right">
+      <span class="session-tag" id="sessionTag">Đang tạo phiên…</span>
+      <button class="reset" id="resetBtn" type="button">Làm lại từ đầu</button>
+      <a class="back" href="/">← App Moni Merchant</a>
+      <div class="role-switch" role="tablist" aria-label="Đổi vai trên điện thoại">
+        <button data-show="customer" class="active">Khách</button>
+        <button data-show="merchant">Chủ quán</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="phone-frame phone" data-pane="customer">
+      <div class="phone-viewport">
+        <div class="momo-curved-head">
+          <div class="eyebrow">Ví của khách</div>
+          <select id="custSelect" aria-label="Chọn tài khoản khách">
+            <option value="hoa">Nguyễn Thị Hoa</option>
+            <option value="tuan">Trần Văn Tuấn</option>
+            <option value="lan">Phạm Thị Lan</option>
+          </select>
+        </div>
+        <div class="phone-body" id="custBody"></div>
+      </div>
+    </section>
+
+    <section class="phone-frame phone" data-pane="merchant">
+      <div class="phone-viewport">
+        <div class="momo-curved-head merchant-head">
+          <div class="eyebrow">Đối Tác · Chủ quán</div>
+          <div class="shop">Tạp hóa Cô Ba</div>
+        </div>
+        <div class="phone-body" id="merBody"></div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="feed" aria-live="polite">
+    <div class="sn-disclaimer" style="float:right">Bản demo MoMo Tech Contest 2026 · không phải ứng dụng MoMo chính thức · tiền và ví là giả lập</div>
+    <div class="feed-title">Sự kiện realtime</div>
+    <ol id="feed"></ol>
+  </aside>
+
+  <script src="/static/js/sono-views.js"></script>
+  <script src="/static/js/sono.js"></script>
+</body>
+</html>
