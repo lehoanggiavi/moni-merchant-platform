@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.core.database import get_db
@@ -138,9 +139,20 @@ def _actor(user: User, customer: Optional[SnCustomer] = None) -> str:
 
 
 def _customer(db: Session, user: User) -> SnCustomer:
+    """Ví Sổ Nợ của khách. Tài khoản consumer của app chính (vd user@momo.vn) chưa có ví thì tạo lần đầu:
+    chỉ là định danh ví, chưa liên kết quán nào và chưa đồng ý gì (liên kết cần mã ở quầy + đồng ý riêng)."""
     c = db.query(SnCustomer).filter(SnCustomer.user_id == user.id).first()
-    if c is None:
+    if c is not None:
+        return c
+    if user.role != "consumer":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Tài khoản chưa có ví khách hàng.")
+    c = SnCustomer(user_id=user.id, wallet_id=f"CW-U{user.id:06d}", display_name=user.full_name)
+    db.add(c)
+    try:
+        db.commit()
+    except IntegrityError:  # hai request đầu tiên đến cùng lúc
+        db.rollback()
+        c = db.query(SnCustomer).filter(SnCustomer.user_id == user.id).one()
     return c
 
 

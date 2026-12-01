@@ -20,6 +20,14 @@ class SonoInMainAppTests(unittest.TestCase):
         self.assertIn("appState.cfoDebtTab='receivables'", js)
         self.assertIn("submitCustomerDebt()", js)
 
+    def test_consumer_screen_mounts_two_way_wallet(self):
+        js = (ROOT / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('<div id="sonoCustMount"></div>', js)
+        self.assertIn("function renderConsumerPhone() {\n  unmountSono();", js)
+        self.assertIn("  `;\n  mountSonoCustomerIfNeeded();\n}", js)
+        # Luồng trả nợ một phía của partner vẫn còn
+        self.assertIn("submitConsumerPayDebt", js)
+
 
 if __name__ == "__main__":
     unittest.main()

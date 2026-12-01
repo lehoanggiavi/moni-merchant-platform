@@ -1492,6 +1492,22 @@ function mountSonoIfNeeded() {
   sonoView.mount();
 }
 
+// Màn khách: ví Sổ Nợ hai phía (nhập mã liên kết ở quầy, xác nhận / báo sai, quét QR trả luôn nợ cũ).
+function mountSonoCustomerIfNeeded() {
+  const el = document.getElementById("sonoCustMount");
+  if (!el || typeof Sono === "undefined") return;
+  sonoView = new Sono.CustomerView(el, {
+    getToken,
+    // Trả qua QR của Sổ Nợ trừ ví cá nhân: cập nhật số dư ở đầu màn mà không vẽ lại thẻ Sổ Nợ.
+    onPaid: () => loadConsumerHome().then(() => {
+      const b = document.getElementById("consumerBalance");
+      const v = appState.consumerHome?.user?.personal_balance;
+      if (b && v != null && !appState.hideBalance) b.textContent = fmtVnd(v);
+    }),
+  });
+  sonoView.mount();
+}
+
 function renderOwnerPhone() {
   unmountSono();
   const user = appState.user;
@@ -3177,6 +3193,7 @@ async function submitStaffRefundAction() {
 }
 
 function renderConsumerPhone() {
+  unmountSono();
   const home = appState.consumerHome;
   const user = appState.user;
   const tab = appState.consumerTab;
@@ -3235,6 +3252,14 @@ function renderConsumerPhone() {
     `;
 
     tabBody = `
+      <div class="card">
+        <div class="row-between" style="margin-bottom:6px">
+          <h3 class="card-h">🤝 Sổ nợ hai phía</h3>
+          <span class="badge badge-pink">Bạn xác nhận</span>
+        </div>
+        <div class="muted" style="font-size:12px;margin-bottom:8px">Quán chỉ thấy sổ của bạn khi bạn nhập mã liên kết ở quầy. Khoản nợ chỉ có hiệu lực khi bạn bấm Đúng; quét QR có thể trả luôn nợ cũ.</div>
+        <div id="sonoCustMount"></div>
+      </div>
       <div class="card">
         <div class="row-between" style="margin-bottom:8px">
           <h3 class="card-h">📒 Khoản ghi sổ của bạn</h3>
@@ -3310,7 +3335,7 @@ function renderConsumerPhone() {
             ${appState.hideBalance ? "👁️ Hiện" : "🙈 Ẩn"}
           </button>
         </div>
-        <div style="font-size:22px;font-weight:800;color:var(--momo-magenta);margin:6px 0 0">${balDisplay}</div>
+        <div id="consumerBalance" style="font-size:22px;font-weight:800;color:var(--momo-magenta);margin:6px 0 0">${balDisplay}</div>
       </div>
 
       ${tabBody}
@@ -3333,6 +3358,7 @@ function renderConsumerPhone() {
       <span class="mnav-ico">💇</span><span class="mnav-txt">Đặt cọc dịch vụ</span>
     </button>
   `;
+  mountSonoCustomerIfNeeded();
 }
 
 async function submitConsumerQrPay() {

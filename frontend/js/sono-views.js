@@ -48,7 +48,8 @@ const Sono = (() => {
   const HONOR = new Set(["chị", "anh", "cô", "chú", "bác", "em", "bà", "ông", "dì", "thím", "cậu", "mợ", "đại", "lý", "nhà", "phân", "phối"]);
   function avatar(name) {
     const words = String(name || "?").trim().split(/\s+/);
-    const core = words.find((w) => !HONOR.has(w.toLowerCase())) || words[0] || "?";
+    // Bỏ danh xưng và ký tự không phải chữ ("&", "-"), vd "Tạp Hóa & Đại Lý Gia Hưng" -> "Đ"
+    const core = words.find((w) => /^\p{L}/u.test(w) && !HONOR.has(w.toLowerCase())) || words[0] || "?";
     let h = 0;
     for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     return `<span class="sn-avatar c${(h % 5) + 1}">${esc(core.charAt(0).toUpperCase())}</span>`;
@@ -579,7 +580,7 @@ const Sono = (() => {
         ? `<button class="sn-btn ghost" data-c="remind-off" data-consent="${b.reminders_consent_id}">Tắt nhắc nợ</button>`
         : `<button class="sn-btn ghost" data-c="remind-on" data-rel="${b.relationship_id}">Cho phép quán nhắc nhẹ</button>`;
       return `<div class="sn-card sn-book">
-        <div class="sn-book-head"><div>${avatar(b.shop_name.replace(/^Tạp hóa\s*/i, ""))}<div><b>${esc(b.shop_name)}</b><div class="sn-small sn-muted">${b.shop_verified ? `<span class="sn-tag verified">✓ Quán đã xác minh</span> · ` : ""}${this.codeBadge(b.relationship_id, b.match_code)}</div></div></div></div>
+        <div class="sn-book-head"><div>${avatar(b.shop_name.replace(/^Tạp hóa\s*(&\s*Đại lý\s*)?/i, ""))}<div><b>${esc(b.shop_name)}</b><div class="sn-small sn-muted">${b.shop_verified ? `<span class="sn-tag verified">✓ Quán đã xác minh</span> · ` : ""}${this.codeBadge(b.relationship_id, b.match_code)}</div></div></div></div>
         ${debts}
         <div class="sn-totals"><span>Đã khớp: <b>${vnd(owed)}</b>${pending ? ` · chờ bạn xác nhận: <b>${vnd(pending)}</b>` : ""}</span>${remind}</div>
       </div>`;
