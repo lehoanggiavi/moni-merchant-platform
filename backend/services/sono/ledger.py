@@ -78,7 +78,11 @@ class DebtState:
             "amount": self.amount,
             "paid": self.paid,
             "items": self.items,
+            "note": self.note,
+            "due_date": self.due_date,
             "snoozed_until": self.snoozed_until,
+            "dispute_reason": self.dispute_reason,
+            "dispute_proposed_amount": self.dispute_proposed_amount,
             "confirmed_at": self.confirmed_at,
             "settled_at": self.settled_at,
         }

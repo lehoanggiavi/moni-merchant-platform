@@ -93,22 +93,31 @@ class RuleProvider:
 
 
 class OpenAICompatProvider:
-    """Một lần gọi Chat Completions, JSON schema cố định, temperature 0. Chưa chạy thử với API thật."""
+    """Một lần gọi Chat Completions, JSON schema cố định, temperature 0, kèm cache câu trùng."""
 
     name = "openai_compat"
+    _cache: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    _cache_max = 256
 
     def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 8.0):
         self.base_url, self.api_key, self.model, self.timeout = base_url.rstrip("/"), api_key, model, timeout
 
     def parse(self, text: str, price_book: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+        import hashlib
         import time
 
         import httpx
 
+        pb_hash = hashlib.sha256(json.dumps(list(price_book), sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
+        cache_key = (self.model, pb_hash, text.strip())
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return json.loads(json.dumps(cached))
+
         body = {
             "model": self.model,
             "temperature": 0,
-            "max_tokens": 300,  # chặn chi phí: JSON trả về chỉ khoảng 100 token
+            "max_tokens": 1024,  # đủ cho model có thinking tokens không bị cắt JSON
             "response_format": {"type": "json_schema", "json_schema": LLM_JSON_SCHEMA},
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
@@ -122,7 +131,11 @@ class OpenAICompatProvider:
                 time.sleep(1.5)
                 continue
             resp.raise_for_status()
-            return json.loads(resp.json()["choices"][0]["message"]["content"])
+            parsed = json.loads(resp.json()["choices"][0]["message"]["content"])
+            if len(self._cache) >= self._cache_max:
+                self._cache.pop(next(iter(self._cache)))
+            self._cache[cache_key] = parsed
+            return json.loads(json.dumps(parsed))
         raise RuntimeError("unreachable")
 
 
@@ -150,13 +163,20 @@ def mask_names(text: str, aliases: Sequence[Dict[str, Any]] = ()) -> tuple[str, 
     span, _ = rule_parser.extract_debtor(tokens)
     if span and span[1] - span[0] >= 2:
         targets.add(span[0] + 1)
+        # Che thêm họ/tên đệm viết hoa nối tiếp (vd 'Chị Nguyễn Thị Hoa' -> KH_1 KH_2 KH_3).
+        for idx in range(span[0] + 2, span[1]):
+            raw_tok = tokens[idx].raw
+            if raw_tok and raw_tok[0].isupper() and tokens[idx].n not in DIGITS:
+                targets.add(idx)
+            else:
+                break
     known = set()
     for a in aliases:
         core = [t for t in norm(a["alias"]).split() if t not in rule_parser.HONORIFICS]
         if core and core[0] not in DIGITS:  # tên trùng chữ số (Ba, Bảy, Tư) chỉ che qua cụm người nợ
             known.add(core[0])
     for i in range(1, len(tokens)):
-        if tokens[i - 1].n in rule_parser.HONORIFICS and tokens[i].n in known:
+        if rule_parser._is_honorific_token(tokens[i - 1]) and tokens[i].n in known:
             targets.add(i)
     mapping: Dict[str, str] = {}
     by_name: Dict[str, str] = {}
@@ -172,8 +192,9 @@ def mask_names(text: str, aliases: Sequence[Dict[str, Any]] = ()) -> tuple[str, 
 
 
 def unmask(text: str, mapping: Dict[str, str]) -> str:
-    for key, name in mapping.items():
-        text = text.replace(key, name)
+    # Mã dài trước: 'KH_10' phải được thay trước 'KH_1'.
+    for key in sorted(mapping, key=len, reverse=True):
+        text = text.replace(key, mapping[key])
     return text
 
 

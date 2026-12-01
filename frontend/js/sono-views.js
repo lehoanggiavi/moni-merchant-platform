@@ -56,6 +56,21 @@ const Sono = (() => {
 
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const vnd = (n) => (n ?? 0).toLocaleString("vi-VN") + "đ";
+  function parseVndInput(raw) {
+    if (raw == null) return null;
+    const s = String(raw).trim().toLowerCase().replace(/\s+/g, "");
+    if (!s) return null;
+    let m = s.match(/^(\d+)tr(\d{1,2})$/);
+    if (m) return Math.round((Number(m[1]) + Number(m[2]) / Math.pow(10, m[2].length)) * 1_000_000);
+    m = s.match(/^(\d+(?:[.,]\d+)?)tr$/);
+    if (m) return Math.round(Number(m[1].replace(",", ".")) * 1_000_000);
+    m = s.match(/^(\d+)k(\d{1,2})$/);
+    if (m) return Math.round((Number(m[1]) + Number(m[2]) / Math.pow(10, m[2].length)) * 1_000);
+    m = s.match(/^(\d+(?:[.,]\d+)?)k$/);
+    if (m) return Math.round(Number(m[1].replace(",", ".")) * 1_000);
+    const digits = s.replace(/[^\d]/g, "");
+    return digits ? parseInt(digits, 10) : NaN;
+  }
   const vndShort = (n) => (Math.abs(n) >= 1e6 ? (n / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + " triệu" : vnd(n));
   const ddmm = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "");
   const itemsText = (items) => (items || []).map((i) => `${i.qty} ${i.name}`).join(", ");
@@ -370,8 +385,13 @@ const Sono = (() => {
     async cashAcross(relId, amount) {
       if (!amount || amount <= 0) return toast("Nhập số tiền trước đã.", true);
       const rel = this.relById(relId);
+      const prio = { confirmed_locked: 0, partially_paid: 1, pending_confirm: 2, one_sided: 3, disputed: 4 };
+      const openDebts = rel.debts
+        .filter((x) => OPEN.has(x.status))
+        .slice()
+        .sort((a, b) => (prio[a.status] ?? 9) - (prio[b.status] ?? 9) || a.id - b.id);
       let left = amount;
-      for (const x of rel.debts.filter((x) => OPEN.has(x.status))) {
+      for (const x of openDebts) {
         if (left <= 0) break;
         const part = Math.min(left, x.balance);
         if (!(await this.act(() => this.call("POST", `/debts/${x.id}/cash-received`, { amount: part })))) return;
@@ -394,8 +414,12 @@ const Sono = (() => {
           return;
         }
         case "cash": {
-          const v = prompt("Khách đưa bao nhiêu tiền mặt?", btn.dataset.bal);
-          if (v) await this.act(() => this.call("POST", `/debts/${id}/cash-received`, { amount: parseInt(v, 10) }), "Đã ghi nhận tiền mặt. Khách thấy trong ví.");
+          const v = prompt("Khách đưa bao nhiêu tiền mặt? (VD: 50000, 50.000 hoặc 50k)", btn.dataset.bal);
+          if (v !== null) {
+            const amt = parseVndInput(v);
+            if (!amt || amt <= 0) return toast("Số tiền không hợp lệ.", true);
+            await this.act(() => this.call("POST", `/debts/${id}/cash-received`, { amount: amt }), "Đã ghi nhận tiền mặt. Khách thấy trong ví.");
+          }
           break;
         }
         case "remind": {
@@ -404,8 +428,12 @@ const Sono = (() => {
           break;
         }
         case "amend": {
-          const v = prompt("Số tiền đúng là bao nhiêu? Khách sẽ phải xác nhận lại.", btn.dataset.amount);
-          if (v) await this.act(() => this.call("POST", `/debts/${id}/amend`, { amount: parseInt(v, 10), reason: "Chủ quán sửa" }), "Đã sửa, chờ khách xác nhận lại.");
+          const v = prompt("Số tiền đúng là bao nhiêu? (VD: 85000 hoặc 85.000) Khách sẽ phải xác nhận lại.", btn.dataset.amount);
+          if (v !== null) {
+            const amt = parseVndInput(v);
+            if (!amt || amt <= 0) return toast("Số tiền không hợp lệ.", true);
+            await this.act(() => this.call("POST", `/debts/${id}/amend`, { amount: amt, reason: "Chủ quán sửa" }), "Đã sửa, chờ khách xác nhận lại.");
+          }
           break;
         }
         case "accept":
@@ -566,9 +594,10 @@ const Sono = (() => {
         case "dispute": {
           const reason = prompt("Sai ở đâu? (VD: em lấy 1 gói mì thôi)");
           if (!reason) return;
-          const v = prompt("Bạn nhớ là bao nhiêu tiền? (để trống nếu không nhớ)");
+          const v = prompt("Bạn nhớ là bao nhiêu tiền? (VD: 58.000 hoặc để trống nếu không nhớ)");
           const body = { reason };
-          if (v && parseInt(v, 10) > 0) body.proposed_amount = parseInt(v, 10);
+          const proposed = parseVndInput(v);
+          if (proposed && proposed > 0) body.proposed_amount = proposed;
           await this.act(() => this.call("POST", `/debts/${id}/dispute`, body), "Đã báo quán. Quán sẽ sửa và gửi lại.");
           break;
         }

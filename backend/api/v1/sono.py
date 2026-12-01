@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
@@ -149,6 +149,27 @@ def _profile(db: Session, merchant_id: str) -> SnMerchantProfile:
     if p is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Quán chưa bật Sổ Nợ.")
     return p
+
+
+def _parse_iso_utc(raw: str) -> datetime:
+    dt = datetime.fromisoformat(raw)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _customer_can_access_merchant(db: Session, user: User, merchant_id: str) -> bool:
+    from .sono_demo import demo_merchant_ids, demo_session_for_user
+
+    sess = demo_session_for_user(db, user.id)
+    if sess is not None:
+        return merchant_id == sess.merchant_id
+    return merchant_id not in demo_merchant_ids(db)
+
+
+def _customer_shop_profile(db: Session, user: User, merchant_id: str) -> SnMerchantProfile:
+    prof = _profile(db, merchant_id)
+    if not _customer_can_access_merchant(db, user, merchant_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Quán chưa bật Sổ Nợ.")
+    return prof
 
 
 def _not_found() -> HTTPException:
@@ -375,7 +396,7 @@ def remind_debt(debt_id: int, user=Depends(owner_only), db: Session = Depends(ge
         raise HTTPException(status.HTTP_409_CONFLICT, f"Khách đã hẹn trả ngày {debt.snoozed_until}.")
     if debt.due_date and debt.due_date > today:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Chưa tới hạn ({debt.due_date}).")
-    if debt.last_reminded_at and clock.now() - datetime.fromisoformat(debt.last_reminded_at) < REMIND_MIN_GAP:
+    if debt.last_reminded_at and clock.now() - _parse_iso_utc(debt.last_reminded_at) < REMIND_MIN_GAP:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Mỗi dòng nợ chỉ nhắc tối đa 1 lần mỗi 3 ngày.")
     prof = _profile(db, rel.merchant_id)
     message = (f"{prof.shop_name} nhắc nhẹ: khoản {debt.amount - debt.paid:,}đ ghi ngày {debt.created_at[:10]}. "
@@ -446,7 +467,7 @@ def capital_offer(user=Depends(owner_only), db: Session = Depends(get_db)):
     concentration = max(by_wallet.values()) / repaid if repaid else 0.0
     settled = [d for d in confirmed if d.status == "settled"]
     on_time = [d for d in settled if (d.due_date and d.settled_at[:10] <= d.due_date)
-               or (not d.due_date and datetime.fromisoformat(d.settled_at) - datetime.fromisoformat(d.created_at)
+               or (not d.due_date and _parse_iso_utc(d.settled_at) - _parse_iso_utc(d.created_at)
                    <= timedelta(days=30))]
     reasons = []
     if len(by_wallet) < 5:
@@ -508,7 +529,8 @@ def link_wallet(body: LinkIn, user=Depends(customer_only), db: Session = Depends
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Nhập sai quá nhiều lần, thử lại sau 10 phút.")
     rel = db.query(SnRelationship).filter(SnRelationship.link_code == body.code).first()
     if rel is None or rel.status == "linked" or not rel.link_code_expires_at \
-            or rel.link_code_expires_at < now.isoformat():
+            or rel.link_code_expires_at < now.isoformat() \
+            or not _customer_can_access_merchant(db, user, rel.merchant_id):
         recent.append(now)
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Mã liên kết không đúng hoặc đã hết hạn.")
     if rel.customer_id is not None and rel.customer_id != cust.id:
@@ -612,7 +634,7 @@ def revoke(consent_id: int, user=Depends(customer_only), db: Session = Depends(g
 def checkout_quote(body: QuoteIn, user=Depends(customer_only), db: Session = Depends(get_db)):
     """Màn thanh toán: gợi ý 'trả luôn nợ cũ'. Khách tự chọn; không bao giờ tự gộp."""
     cust = _customer(db, user)
-    prof = _profile(db, body.merchant_id)
+    prof = _customer_shop_profile(db, user, body.merchant_id)
     rel = db.query(SnRelationship).filter(SnRelationship.merchant_id == body.merchant_id,
                                           SnRelationship.customer_id == cust.id,
                                           SnRelationship.status == "linked").first()
@@ -643,13 +665,14 @@ def sim_payment(body: SimPaymentIn, user=Depends(customer_only), db: Session = D
     replay = _idem_replay(db, idempotency_key, scope)
     if replay is not None:
         return replay
-    _profile(db, body.merchant_id)
+    _customer_shop_profile(db, user, body.merchant_id)
     alloc_total = sum(a.amount for a in body.debt_allocations)
     if body.amount != body.purchase_amount + alloc_total:
         raise HTTPException(422, "Số tiền phải bằng tiền hàng cộng phần trả nợ đã chọn.")
     if len({a.debt_id for a in body.debt_allocations}) != len(body.debt_allocations):
         raise HTTPException(422, "Mỗi dòng nợ chỉ xuất hiện một lần.")
     rel = None
+    alloc_debts = []
     if body.debt_allocations:
         rel = db.query(SnRelationship).filter(SnRelationship.merchant_id == body.merchant_id,
                                               SnRelationship.customer_id == cust.id,
@@ -657,21 +680,30 @@ def sim_payment(body: SimPaymentIn, user=Depends(customer_only), db: Session = D
         if rel is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy dòng nợ.")
         rel = ledger.lock_relationship(db, rel.id)
-    pay = SnPayment(wallet_txn_ref=f"SIM-{secrets.token_hex(6).upper()}", merchant_id=body.merchant_id,
+        for a in body.debt_allocations:
+            debt = db.query(SnDebt).filter(SnDebt.id == a.debt_id, SnDebt.relationship_id == rel.id).first()
+            if debt is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy dòng nợ.")
+            if debt.status not in ledger.COLLECTIBLE_STATES:
+                raise HTTPException(status.HTTP_409_CONFLICT,
+                                    "Dòng nợ chưa được xác nhận hoặc đã chốt, không thể gạch qua QR.")
+            balance = debt.amount - debt.paid
+            if a.amount > balance:
+                raise HTTPException(status.HTTP_409_CONFLICT,
+                                    f"Số tiền trả ({a.amount:,}đ) vượt quá số nợ còn lại ({balance:,}đ).".replace(",", "."))
+            alloc_debts.append((a, debt))
+    txn_ref = f"SIM-{secrets.token_hex(6).upper()}"
+    # Tiền đi theo đúng mô hình ví của app chung: trừ ví cá nhân khách, cộng ví quán, ghi sổ quỹ.
+    # Tiền hàng là doanh thu bán hàng; phần trả nợ ghi riêng 'debt_collection' để Sổ Thuế không tính trùng.
+    _move_money(db, user, body.merchant_id, body.purchase_amount, alloc_total, txn_ref, cust.display_name)
+    pay = SnPayment(wallet_txn_ref=txn_ref, merchant_id=body.merchant_id,
                     payer_wallet_id=cust.wallet_id, amount=body.amount, purchase_amount=body.purchase_amount,
                     debt_amount=alloc_total, channel="wallet_qr",
                     allocations=json.dumps([a.model_dump() for a in body.debt_allocations]), created_at=clock.now_iso())
     db.add(pay)
     db.flush()
-    # Tiền đi theo đúng mô hình ví của app chung: trừ ví cá nhân khách, cộng ví quán, ghi sổ quỹ.
-    # Tiền hàng là doanh thu bán hàng; phần trả nợ ghi riêng 'debt_collection' để Sổ Thuế không tính trùng.
-    _move_money(db, user, body.merchant_id, body.purchase_amount, alloc_total, pay.wallet_txn_ref, cust.display_name)
     settled = []
-    for a in body.debt_allocations:
-        debt = db.query(SnDebt).filter(SnDebt.id == a.debt_id, SnDebt.relationship_id == rel.id).first()
-        if debt is None:
-            db.rollback()
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy dòng nợ.")
+    for a, debt in alloc_debts:
         _transition(db, rel, "payment.applied", {"amount": a.amount, "payment_id": pay.id,
                                                   "wallet_txn_ref": pay.wallet_txn_ref, "channel": "wallet_qr"},
                     f"customer:{cust.id}", debt)

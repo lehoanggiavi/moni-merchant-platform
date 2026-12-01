@@ -26,7 +26,10 @@ class Token:
     end: int
 
 
-_TOKEN_RE = re.compile(r"\d+(?:[.,]\d{3})+(?:k|d|đ)?|\d+(?:[.,]\d+)?(?:k|tr|d|đ)?|[^\W\d_]+", re.UNICODE | re.IGNORECASE)
+_TOKEN_RE = re.compile(
+    r"\d+(?:[.,]\d{3})+(?:k|d|đ)?|\d+(?:tr|k)\d{1,2}|\d+(?:[.,]\d+)?(?:k|tr|d|đ)?|[^\W\d_]+",
+    re.UNICODE | re.IGNORECASE,
+)
 
 
 def tokenize(text: str) -> List[Token]:
@@ -41,7 +44,7 @@ SCALES = {"nghin": 1_000, "ngan": 1_000, "trieu": 1_000_000, "cu": 1_000_000, "t
 NUMBER_WORDS = set(DIGITS) | TENS_WORDS | LINK_WORDS | set(SCALES) | {"tram", "ruoi", "xi", "k", "dong"}
 MONEY_MARKERS = set(SCALES) | {"xi", "k", "dong"}
 
-_LITERAL_RE = re.compile(r"^(\d+(?:[.,]\d+)*)(k|tr|d)?$")
+_LITERAL_RE = re.compile(r"^(\d+)(tr|k)(\d{1,2})$|^(\d+(?:[.,]\d+)*)(k|tr|d)?$")
 
 
 def is_number_token(tok: Token) -> bool:
@@ -49,11 +52,15 @@ def is_number_token(tok: Token) -> bool:
 
 
 def literal_value(tok: Token) -> Optional[tuple]:
-    """'85k' -> (85000, True); '24.000' -> (24000, True); '3' -> (3, False). Trả (giá trị, có_đơn_vị)."""
+    """'85k' -> (85000, True); '1tr2' -> (1200000, True); '24.000' -> (24000, True). Trả (giá trị, có_đơn_vị)."""
     m = _LITERAL_RE.match(tok.n)
     if not m:
         return None
-    body, suffix = m.group(1), m.group(2)
+    if m.group(1) is not None:
+        whole, unit, frac = int(m.group(1)), m.group(2), m.group(3)
+        scale = 1_000_000 if unit == "tr" else 1_000
+        return int(round((whole + int(frac) / (10 ** len(frac))) * scale)), True
+    body, suffix = m.group(4), m.group(5)
     if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", body):
         value = float(body.replace(".", "").replace(",", ""))
         has_unit = True
@@ -140,6 +147,8 @@ def parse_amount_words(words: Sequence[str]) -> Optional[MoneyParse]:
         if lit is None:
             return None
         val, has_unit = lit
+        if val <= 0:
+            return None
         return MoneyParse(val if has_unit else val * 1000, has_unit or explicit)
     if len(w) == 2 and _LITERAL_RE.match(w[0]) and w[1] in SCALES:
         lit = literal_value(Token(w[0], w[0], 0, 0))
@@ -178,7 +187,9 @@ def parse_amount_words(words: Sequence[str]) -> Optional[MoneyParse]:
         if g is None:
             return None
         if last_scale is None:
-            # Không có đơn vị: tiền ở tạp hóa luôn >= 1.000đ nên hiểu là nghìn.
+            # Không có đơn vị: tiền ở tạp hóa luôn >= 1.000đ nên hiểu là nghìn (tránh 'không' -> 0đ).
+            if g[0] <= 0:
+                return None
             return MoneyParse(g[0] * 1000, explicit)
         total += g[0] * (last_scale // 1000 if last_scale >= 1_000_000 else 1)
     return MoneyParse(total, explicit) if total > 0 else None

@@ -57,6 +57,15 @@ def _match_seq(tokens: Sequence[Token], start: int, seq: Sequence[str]) -> bool:
     return all(start + k < len(tokens) and tokens[start + k].n == s for k, s in enumerate(seq))
 
 
+def _is_honorific_token(tok: Token) -> bool:
+    if tok.n not in HONORIFICS:
+        return False
+    # 'o' chỉ là danh xưng ('o Hoa' miền Trung) khi không phải chữ 'ở/ờ/ớ/ỡ/ợ'.
+    if tok.n == "o" and tok.raw.lower() in {"ở", "ờ", "ớ", "ỡ", "ợ"}:
+        return False
+    return True
+
+
 def extract_debtor(tokens: List[Token]) -> Tuple[Optional[Tuple[int, int]], str]:
     """Trả (khoảng token [a, b), nguyên văn) của tên người nợ."""
     if not tokens:
@@ -67,7 +76,7 @@ def extract_debtor(tokens: List[Token]) -> Tuple[Optional[Tuple[int, int]], str]
             start = len(phrase)
             break
     # Tên bắt đầu bằng danh xưng; nếu đầu câu là động từ thì không có tên.
-    if start >= len(tokens) or tokens[start].n not in HONORIFICS:
+    if start >= len(tokens) or not _is_honorific_token(tokens[start]):
         return None, ""
     end = start + 1
     while end < len(tokens):
@@ -129,6 +138,9 @@ def extract_items(tokens: List[Token], skip: Set[int], price_book: Sequence[Dict
                 break
         unit_start = i
         if hit is None and tokens[i].n in UNIT_WORDS and i + 1 < len(tokens) and not is_number_token(tokens[i + 1]):
+            if tokens[i].n == "bao" and tokens[i + 1].n in {"nhieu", "lau", "xa"}:
+                i += 1
+                continue
             # đơn vị + món không có trong bảng giá: 'gói thuốc', 'két bia' (thử khớp phần sau đơn vị)
             for words, item in index:
                 if all(i + 1 + k < len(tokens) and tokens[i + 1 + k].n == w for k, w in enumerate(words)):
