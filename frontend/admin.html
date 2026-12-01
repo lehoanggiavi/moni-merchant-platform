@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MoMo M4B Risk Ops · Hệ thống Xử lý Rủi ro &amp; Vận hành</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <div id="adminToast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Admin MoMo Dedicated Login -->
+  <main id="adminLoginView" class="admin-login-wrap">
+    <div class="card admin-login-card">
+      <div class="admin-brand" style="margin-bottom:10px">
+        <span class="momo-mark pink">momo</span>
+        <div>
+          <div style="font-weight:800;font-size:16px">MoMo M4B Operations</div>
+          <div class="muted-sm" style="margin:0">Hệ thống Xử lý Rủi ro, ML TreeSHAP &amp; Vận hành Toàn mạng</div>
+        </div>
+      </div>
+      <span class="badge badge-pink" style="margin-bottom:12px">Hệ thống Xử lý Rủi ro &amp; Vận hành Nội bộ MoMo</span>
+
+      <form id="adminLoginForm" onsubmit="handleAdminLogin(event)">
+        <div class="field">
+          <label for="admEmail">Email Quản trị / Risk Ops</label>
+          <input id="admEmail" type="email" class="input" required value="admin@momo.vn" />
+        </div>
+        <div class="field">
+          <label for="admPassword">Mật khẩu hệ thống</label>
+          <input id="admPassword" type="password" class="input" required value="Admin@2026" />
+        </div>
+        <button class="btn-momo btn-full" type="submit">Đăng nhập Hệ thống MoMo</button>
+      </form>
+
+      <div id="adminAuthFeedback" class="feedback hidden"></div>
+
+      <div class="callout callout-blue" style="margin-top:14px">
+        <strong>Tách biệt 2 hệ thống:</strong>
+        <div class="muted-sm" style="margin:4px 0 0">
+          App Người dùng (Chủ quán, Nhân viên, Khách hàng) chạy riêng tại
+          <a href="/" style="color:var(--momo-magenta);font-weight:700">/ (App Người dùng) ↗</a>.
+          Phiên đăng nhập này dùng khóa riêng nên mở song song 2 tab không bị đăng xuất nhau.
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Authenticated Admin MoMo Console -->
+  <section id="adminPortalView" class="admin-stage hidden">
+    <aside class="admin-sidebar card">
+      <div class="admin-brand">
+        <span class="momo-mark pink">momo</span>
+        <div>
+          <div style="font-weight:800;font-size:14px">MoMo M4B Ops</div>
+          <div class="muted-sm" style="margin:0">Risk &amp; Ecosystem Console</div>
+        </div>
+      </div>
+
+      <div id="adminNavList" class="admin-nav"></div>
+
+      <div class="sync-bar" style="margin-top:14px;border-radius:10px">
+        <span class="live-dot"></span>
+        <span id="adminSyncStatus">Đang chờ đồng bộ...</span>
+      </div>
+      <label class="verify-check" style="margin-top:8px;padding:8px 10px">
+        <input id="admAutoPollChk" type="checkbox" checked onchange="toggleAdminAutoPoll(this.checked)" />
+        <span style="font-size:11.5px">Tự cập nhật mỗi 5s</span>
+      </label>
+
+      <a href="/" target="_blank" rel="noopener" class="btn-outline-sm btn-full" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px">Mở App Người dùng (/) ↗</a>
+      <button id="admResetBtn" class="btn-outline-sm btn-full hidden" style="margin-top:8px" type="button" onclick="resetAdminDemoAction()">↺ Reset dữ liệu mẫu</button>
+      <button class="btn-outline-sm btn-full" style="margin-top:8px" type="button" onclick="adminLogout()">Đăng xuất</button>
+    </aside>
+
+    <div id="adminMainPanel" class="admin-main stack"></div>
+  </section>
+
+  <script>window.MONI_TOKEN_KEY = "moni_admin_jwt";</script>
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/admin.js"></script>
+</body>
+</html>

@@ -66,6 +66,10 @@ def create_app() -> FastAPI:
         def serve_app_shell():
             return FileResponse(str(FRONTEND_DIR / "index.html"))
 
+        @app.get("/admin", include_in_schema=False)
+        def serve_admin_portal():
+            return FileResponse(str(FRONTEND_DIR / "admin.html"))
+
     return app
 
 

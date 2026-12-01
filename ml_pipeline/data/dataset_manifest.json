@@ -3,14 +3,14 @@
   "external_drop_folder": "E:\\MomoTalents2027\\moni-merchant-platform\\ml_pipeline\\data\\external",
   "datasets": {
     "refund_pos_dataset.csv": {
-      "rows": 12575,
-      "fraud": 668,
-      "hard_negatives": 1872
+      "rows": 12559,
+      "fraud": 680,
+      "hard_negatives": 1804
     },
     "b2b_vendor_dataset.csv": {
       "rows": 7200,
-      "fraud": 463,
-      "hard_negatives": 997
+      "fraud": 543,
+      "hard_negatives": 1346
     },
     "vn_scam_messages_dataset.csv": {
       "rows": 2400,

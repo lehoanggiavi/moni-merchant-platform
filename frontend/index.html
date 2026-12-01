@@ -79,10 +79,9 @@
               <button class="qchip" type="button" onclick="quickLogin('spa@anyen.vn','Moni@2026')">💇 Dịch vụ (An Yên)</button>
               <button class="qchip" type="button" onclick="quickLogin('online@linhcod.vn','Moni@2026')">📦 Online COD (Linh)</button>
             </div>
-            <div class="quick-label">🙋 Khách hàng &amp; Hệ sinh thái MoMo</div>
+            <div class="quick-label">🙋 Khách hàng MoMo</div>
             <div class="quick-chips">
               <button class="qchip" type="button" onclick="quickLogin('user@momo.vn','Moni@2026')">🛍️ Khách dùng MoMo</button>
-              <button class="qchip" type="button" onclick="quickLogin('admin@momo.vn','Admin@2026')">🏢 Admin MoMo</button>
             </div>
           </div>
         </div>
@@ -97,22 +96,7 @@
     </div>
   </main>
 
-  <!-- ADMIN MOMO PORTAL VIEW -->
-  <section id="adminStage" class="admin-stage hidden">
-    <aside class="admin-sidebar card">
-      <div class="admin-brand">
-        <span class="momo-mark pink">momo</span>
-        <div>
-          <div style="font-weight:800;font-size:14px">MoMo M4B Ops</div>
-          <div class="muted-sm">Quản trị Hệ sinh thái</div>
-        </div>
-      </div>
-      <div id="adminNavList" class="admin-nav"></div>
-      <button class="btn-outline-sm btn-full" style="margin-top:16px" type="button" onclick="logout()">Đăng xuất</button>
-    </aside>
-    <div id="adminMainPanel" class="admin-main stack"></div>
-  </section>
-
+  <script>window.MONI_TOKEN_KEY = "moni_user_jwt";</script>
   <script src="/static/js/api.js"></script>
   <script src="/static/js/app.js"></script>
 </body>

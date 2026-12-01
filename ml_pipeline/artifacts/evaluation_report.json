@@ -1,35 +1,35 @@
 {
   "refund_model": {
     "dataset_summary": {
-      "total_events": 12575,
+      "total_events": 12559,
       "merchants": 60,
       "days": 120,
-      "fraud_rate_pct": 5.31,
-      "hard_negative_count": 1872
+      "fraud_rate_pct": 5.41,
+      "hard_negative_count": 1804
     },
     "time_split": {
-      "test_samples": 3623,
-      "fraud_cases": 199,
-      "hard_negatives": 537,
-      "threshold": 0.65,
-      "pr_auc": 0.9999,
-      "roc_auc": 1.0,
-      "recall_pct": 100.0,
-      "miss_rate_fnr_pct": 0.0,
-      "false_positive_rate_pct": 0.09,
-      "hard_negative_fpr_pct": 0.56
-    },
-    "merchant_split": {
-      "test_samples": 3136,
-      "fraud_cases": 158,
-      "hard_negatives": 459,
+      "test_samples": 3652,
+      "fraud_cases": 176,
+      "hard_negatives": 530,
       "threshold": 0.65,
       "pr_auc": 1.0,
       "roc_auc": 1.0,
       "recall_pct": 100.0,
       "miss_rate_fnr_pct": 0.0,
-      "false_positive_rate_pct": 0.1,
-      "hard_negative_fpr_pct": 0.65
+      "false_positive_rate_pct": 0.06,
+      "hard_negative_fpr_pct": 0.38
+    },
+    "merchant_split": {
+      "test_samples": 3162,
+      "fraud_cases": 178,
+      "hard_negatives": 441,
+      "threshold": 0.65,
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "recall_pct": 100.0,
+      "miss_rate_fnr_pct": 0.0,
+      "false_positive_rate_pct": 0.07,
+      "hard_negative_fpr_pct": 0.45
     },
     "fca_caveat": "Cảnh báo hiệu lực dữ liệu tổng hợp (theo FCA): Các chỉ số trên xác nhận chất lượng đặc trưng, khả năng chống học thuộc quy tắc giả và tỷ lệ báo nhầm thấp trên Hard Negatives trong tập mô phỏng chuẩn SME/PaySim. Trước khi bật chặn tự động ở quy mô sản xuất MoMo, cần chạy Shadow Mode để thu thập nhãn phản hồi thực tế và hiệu chỉnh ngưỡng."
   },
@@ -38,13 +38,13 @@
       "total_events": 7200,
       "merchants": 60,
       "days": 120,
-      "fraud_rate_pct": 6.43,
-      "hard_negative_count": 997
+      "fraud_rate_pct": 7.54,
+      "hard_negative_count": 1346
     },
     "time_split": {
       "test_samples": 2100,
-      "fraud_cases": 138,
-      "hard_negatives": 276,
+      "fraud_cases": 150,
+      "hard_negatives": 387,
       "threshold": 0.65,
       "pr_auc": 1.0,
       "roc_auc": 1.0,
@@ -55,8 +55,8 @@
     },
     "merchant_split": {
       "test_samples": 1800,
-      "fraud_cases": 119,
-      "hard_negatives": 238,
+      "fraud_cases": 131,
+      "hard_negatives": 315,
       "threshold": 0.65,
       "pr_auc": 1.0,
       "roc_auc": 1.0,

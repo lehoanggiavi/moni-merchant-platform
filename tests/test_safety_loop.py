@@ -142,6 +142,7 @@ class ClosedLoopSafetyTestCase(unittest.TestCase):
             with self.assertRaises(HTTPException) as block_ctx:
                 pay_invoice(
                     invoice_id=ret_inv["invoice_id"],
+                    payload=None,
                     x_idempotency_key="red-cross-block",
                     user=retail_owner,
                     db=db,

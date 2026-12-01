@@ -19,10 +19,16 @@ class PayableCreateRequest(BaseModel):
     expense_group: str = Field(default="moi_si", max_length=48)
     due_date: Optional[str] = None
     invoice_code: Optional[str] = None
+    billing_period: str = Field(default="", max_length=16)
     account_number: str = Field(default="", max_length=64)
     account_holder: str = Field(default="", max_length=160)
     bank_name: str = Field(default="MoMo / VietQR", max_length=80)
     note: str = Field(default="", max_length=300)
+
+
+class PayInvoiceRequest(BaseModel):
+    pay_amount: Optional[float] = Field(default=None, gt=0)
+    payment_channel: str = Field(default="bank_transfer", pattern="^(bank_transfer|momo_wallet|cash)$")
 
 
 class CustomerDebtCreateRequest(BaseModel):

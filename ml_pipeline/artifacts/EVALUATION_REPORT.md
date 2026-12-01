@@ -1,12 +1,12 @@
 # Báo cáo Huấn luyện & Kiểm định Mô hình An toàn (Moni Risk Guard)
 
 ## 1. Kiểm toán Hoàn tiền POS (`refund_xgb.json`)
-- Dữ liệu: `12575` sự kiện / `60` hộ / `120` ngày (có `1872` Hard Negatives).
-- **Time-Split (Ngày 86–120):** PR-AUC `0.9999` · Recall `100.0%` · FNR `0.0%` · Hard-Neg FPR `0.56%`
-- **Merchant-Split (15 quán mới):** PR-AUC `1.0` · Recall `100.0%` · FNR `0.0%` · Hard-Neg FPR `0.65%`
+- Dữ liệu: `12559` sự kiện / `60` hộ / `120` ngày (có `1804` Hard Negatives).
+- **Time-Split (Ngày 86–120):** PR-AUC `1.0` · Recall `100.0%` · FNR `0.0%` · Hard-Neg FPR `0.38%`
+- **Merchant-Split (15 quán mới):** PR-AUC `1.0` · Recall `100.0%` · FNR `0.0%` · Hard-Neg FPR `0.45%`
 
 ## 2. Chấm điểm Đổi STK B2B (`b2b_xgb.json`)
-- Dữ liệu: `7200` giao dịch NCC (có `997` Hard Negatives đổi NH hợp lệ).
+- Dữ liệu: `7200` giao dịch NCC (có `1346` Hard Negatives đổi NH hợp lệ).
 - **Time-Split (Ngày 86–120):** PR-AUC `1.0` · Recall `100.0%` · Hard-Neg FPR `0.0%`
 - **Merchant-Split (15 quán mới):** PR-AUC `1.0` · Recall `100.0%` · Hard-Neg FPR `0.0%`
 

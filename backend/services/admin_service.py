@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -12,10 +12,59 @@ from backend.core.config import get_settings
 from backend.models.entities import Merchant, RedLabelCandidate, RiskEvent, User
 from backend.services.audit_service import write_audit_log
 from backend.services.cfo_service import get_industry_profile
+from backend.services.safety_service import _serialize_risk_event, get_refund_ml_bundle
+
+
+def _serialize_admin_risk_events(
+    db: Session,
+    merchant_map: Dict[str, str],
+    merchant_id: Optional[str] = None,
+    decision: Optional[str] = None,
+    scenario: Optional[str] = None,
+    limit: int = 60,
+) -> List[Dict[str, Any]]:
+    query = db.query(RiskEvent)
+    if merchant_id:
+        query = query.filter(RiskEvent.merchant_id == merchant_id)
+    if decision:
+        query = query.filter(RiskEvent.decision == decision)
+    if scenario:
+        query = query.filter(RiskEvent.scenario == scenario)
+    rows = query.order_by(RiskEvent.id.desc()).limit(max(1, min(int(limit or 60), 200))).all()
+    items: List[Dict[str, Any]] = []
+    for ev in rows:
+        item = _serialize_risk_event(ev)
+        item["merchant_id"] = ev.merchant_id
+        item["merchant_name"] = merchant_map.get(ev.merchant_id, ev.merchant_id)
+        items.append(item)
+    return items
+
+
+def get_admin_risk_events(
+    db: Session,
+    merchant_id: Optional[str] = None,
+    decision: Optional[str] = None,
+    scenario: Optional[str] = None,
+    limit: int = 60,
+) -> Dict[str, Any]:
+    merchants = db.query(Merchant).all()
+    merchant_map = {m.id: m.name for m in merchants}
+    return {
+        "items": _serialize_admin_risk_events(
+            db,
+            merchant_map,
+            merchant_id=merchant_id,
+            decision=decision,
+            scenario=scenario,
+            limit=limit,
+        ),
+        "server_time": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def get_admin_overview(db: Session) -> Dict[str, Any]:
     merchants = db.query(Merchant).order_by(Merchant.id.asc()).all()
+    merchant_map = {m.id: m.name for m in merchants}
     total_wallet = sum(float(m.wallet_balance) for m in merchants)
     total_ttt = sum(float(m.ttt_balance) for m in merchants)
     total_unlocked_credit = 0.0
@@ -45,6 +94,8 @@ def get_admin_overview(db: Session) -> Dict[str, Any]:
 
     risk_events = db.query(RiskEvent).all()
     hold_cnt = sum(1 for e in risk_events if e.decision == "HOLD")
+    caution_cnt = sum(1 for e in risk_events if e.decision == "CAUTION")
+    pending_cnt = sum(1 for e in risk_events if e.owner_feedback == "pending")
     fp_cnt = sum(1 for e in risk_events if e.owner_feedback == "false_positive")
     confirmed_cnt = sum(1 for e in risk_events if e.owner_feedback == "confirmed_fraud")
 
@@ -61,6 +112,8 @@ def get_admin_overview(db: Session) -> Dict[str, Any]:
             "approved_red_labels": approved_red,
             "total_risk_events": len(risk_events),
             "hold_events_count": hold_cnt,
+            "caution_events_count": caution_cnt,
+            "pending_events_count": pending_cnt,
             "confirmed_fraud_feedback": confirmed_cnt,
             "false_positive_feedback": fp_cnt,
         },
@@ -80,7 +133,10 @@ def get_admin_overview(db: Session) -> Dict[str, Any]:
             }
             for r in red_rows
         ],
+        "risk_events": _serialize_admin_risk_events(db, merchant_map, limit=60),
+        "ml_benchmark": get_refund_ml_bundle().offline_metrics,
         "tax_config": tax_cfg,
+        "server_time": datetime.now(timezone.utc).isoformat(),
     }
 
 

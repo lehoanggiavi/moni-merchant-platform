@@ -46,6 +46,11 @@ B2B_FEATURES: List[str] = [
     "has_urgency_text",
     "has_bank_maintenance_excuse",
     "in_global_red_label",
+    "same_code_paid",
+    "fuzzy_dup_within_10d",
+    "is_new_billing_period",
+    "is_partial_installment",
+    "amount_exceeds_confirmed",
 ]
 
 

@@ -70,7 +70,22 @@ def get_staff_shift(db: Session, user: User) -> Dict[str, Any]:
         .all()
     )
 
-    refunded_order_ids = {r.original_entry_id for r in refunds if r.original_entry_id is not None}
+    refunded_by_order: Dict[int, float] = {}
+    all_order_ids = [o.id for o in orders]
+    if all_order_ids:
+        all_order_refunds = (
+            db.query(LedgerEntry)
+            .filter(
+                LedgerEntry.merchant_id == merchant.id,
+                LedgerEntry.is_refund.is_(True),
+                LedgerEntry.original_entry_id.in_(all_order_ids),
+            )
+            .all()
+        )
+        for r in all_order_refunds:
+            if r.original_entry_id is not None:
+                refunded_by_order[r.original_entry_id] = refunded_by_order.get(r.original_entry_id, 0.0) + float(r.amount)
+
     qr_total = sum(float(o.amount) for o in orders if o.channel == "momo_qr")
     cash_total = sum(float(o.amount) for o in orders if o.channel == "cash")
     refund_total = sum(float(r.amount) for r in refunds)
@@ -94,12 +109,14 @@ def get_staff_shift(db: Session, user: User) -> Dict[str, Any]:
                 "id": o.id,
                 "entry_time": o.entry_time,
                 "amount": float(o.amount),
+                "refunded_amount": refunded_by_order.get(o.id, 0.0),
+                "remaining_refundable": max(0.0, float(o.amount) - refunded_by_order.get(o.id, 0.0)),
                 "channel": o.channel,
                 "counterparty": o.counterparty,
                 "account_number": o.account_number,
                 "note": o.note,
                 "shift_name": o.shift_name,
-                "already_refunded": o.id in refunded_order_ids,
+                "already_refunded": (float(o.amount) - refunded_by_order.get(o.id, 0.0)) <= 1.0,
             }
             for o in orders
         ],

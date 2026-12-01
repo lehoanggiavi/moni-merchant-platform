@@ -208,7 +208,44 @@ def ensure_dev_seed(db: Session, reset_targets: Sequence[str] | None = None) -> 
                 account_holder="TRAN HUU TAI",
                 bank_name="Vietcombank",
                 expense_group="mat_bang",
+                billing_period="2026-11",
                 note="Tiền thuê mặt bằng & điện nước T11",
+            ),
+            SupplierInvoice(
+                merchant_id="cafe_moc",
+                supplier_name="Cà Phê Đà Lạt Roastery",
+                invoice_code="NL-2610",
+                amount=11_500_000.0,
+                paid_amount=11_500_000.0,
+                due_date=(today - timedelta(days=3)).isoformat(),
+                account_number="190344556677",
+                account_holder="CONG TY CA PHE DA LAT",
+                bank_name="Techcombank",
+                expense_group="nguyen_lieu",
+                billing_period="2026-11",
+                tax_doc_status="tax_eligible",
+                status="paid",
+                paid_date=(today - timedelta(days=3)).isoformat(),
+                payment_method="bank_transfer",
+                note="Đơn cà phê hạt đã thanh toán đầu tuần",
+            ),
+            SupplierInvoice(
+                merchant_id="cafe_moc",
+                supplier_name="Tiền Thuê Mặt Bằng Q.3",
+                invoice_code="MB-10",
+                amount=15_000_000.0,
+                paid_amount=15_000_000.0,
+                due_date=(today - timedelta(days=19)).isoformat(),
+                account_number="007100223344",
+                account_holder="TRAN HUU TAI",
+                bank_name="Vietcombank",
+                expense_group="mat_bang",
+                billing_period="2026-10",
+                tax_doc_status="tax_eligible",
+                status="paid",
+                paid_date=(today - timedelta(days=19)).isoformat(),
+                payment_method="bank_transfer",
+                note="Tiền thuê mặt bằng tháng 10/2026 (Đã trả)",
             ),
         ])
 
@@ -422,6 +459,7 @@ def ensure_dev_seed(db: Session, reset_targets: Sequence[str] | None = None) -> 
             (12, "Cà Phê Đà Lạt Roastery", "190344556677", "CONG TY CA PHE DA LAT", 11_800_000.0, "cogs", "nguyen_lieu"),
             (24, "Cà Phê Đà Lạt Roastery", "190344556677", "CONG TY CA PHE DA LAT", 12_200_000.0, "cogs", "nguyen_lieu"),
             (15, "Bao Bì Xanh Sài Gòn", "0909334455", "BAO BI XANH", 3_600_000.0, "cogs", "bao_bi"),
+            (19, "Tiền Thuê Mặt Bằng Q.3", "007100223344", "TRAN HUU TAI", 15_000_000.0, "opex", "mat_bang"),
         ],
         "taphoa_giahung": [
             (10, "Đại Lý Bia & Nước Ngọt Miền Nam", "102233445566", "CONG TY NUOC GIAI KHAT MN", 15_800_000.0, "cogs", "moi_si"),
@@ -537,7 +575,24 @@ def ensure_dev_seed(db: Session, reset_targets: Sequence[str] | None = None) -> 
                 device_id="POS_CHINH_01",
                 created_by_user_id=staff_moc_id,
             )
-            db.add_all([order_moc_1, order_moc_2, order_moc_3])
+            order_moc_4 = LedgerEntry(
+                merchant_id="cafe_moc",
+                entry_date=today_iso,
+                entry_time="15:10",
+                direction="in",
+                amount=1_000_000.0,
+                channel="momo_qr",
+                counterparty="Công ty Minh Phát",
+                account_number="MOMO-0903334455",
+                account_holder="CONG TY MINH PHAT",
+                note="Đơn combo trà bánh họp văn phòng (10 phần)",
+                flow_type="sales_rev",
+                category="pos_sale",
+                shift_name="Ca chiều",
+                device_id="POS_CHINH_01",
+                created_by_user_id=staff_moc_id,
+            )
+            db.add_all([order_moc_1, order_moc_2, order_moc_3, order_moc_4])
             db.flush()
             db.add(
                 LedgerEntry(

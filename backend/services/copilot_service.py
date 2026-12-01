@@ -553,6 +553,7 @@ def parse_and_record_quick_cash(
     today_iso = get_settings().today.isoformat()
     now_hhmm = datetime.now().strftime("%H:%M")
 
+    tax_status = "cash_over_5m_warn" if (direction == "out" and channel == "cash" and amt >= 5_000_000.0) else "tax_eligible"
     entry = LedgerEntry(
         merchant_id=merchant.id,
         entry_date=today_iso,
@@ -564,9 +565,41 @@ def parse_and_record_quick_cash(
         note=text,
         flow_type="cogs" if direction == "out" else "sales_rev",
         category="quick_cash",
+        tax_doc_status=tax_status,
         created_by_user_id=user.id,
     )
     db.add(entry)
+    db.flush()
+
+    if direction == "out" and amt >= 15_000_000.0:
+        db.add(
+            RiskEvent(
+                merchant_id=merchant.id,
+                scenario="b2b_impersonation",
+                decision="CAUTION",
+                risk_score=55.0,
+                layer_triggered="rule_l1",
+                title=f"Khoản chi nhanh giá trị lớn: {amt:,.0f}đ",
+                summary=text,
+                reasons_json=json.dumps(
+                    [f"Khoản chi ghi nhanh {amt:,.0f}đ ('{text}') có giá trị lớn và chưa gắn hóa đơn nhà cung cấp."],
+                    ensure_ascii=False,
+                ),
+                context_json=json.dumps(
+                    {
+                        "scenario_code": "high_value_quick_expense",
+                        "ledger_entry_id": entry.id,
+                        "amount": amt,
+                        "supplier_name": text,
+                        "payment_channel": channel,
+                        "tax_doc_status": tax_status,
+                    },
+                    ensure_ascii=False,
+                ),
+                created_by_user_id=user.id,
+            )
+        )
+
     db.commit()
     db.refresh(merchant)
 

@@ -127,13 +127,13 @@ class IndustryCfoTestCase(unittest.TestCase):
             )
             iid = created["invoice_id"]
 
-            paid = pay_invoice(invoice_id=iid, x_idempotency_key="pay-inv-1", user=fb_user, db=db)
+            paid = pay_invoice(invoice_id=iid, payload=None, x_idempotency_key="pay-inv-1", user=fb_user, db=db)
             self.assertTrue(paid["ok"])
             self.assertEqual(paid["dashboard"]["balances"]["wallet_balance"], w0 - 2_500_000)
 
             # Paying same invoice with different key returns 400
             with self.assertRaises(HTTPException) as dup_ctx:
-                pay_invoice(invoice_id=iid, x_idempotency_key="pay-inv-2", user=fb_user, db=db)
+                pay_invoice(invoice_id=iid, payload=None, x_idempotency_key="pay-inv-2", user=fb_user, db=db)
             self.assertEqual(dup_ctx.exception.status_code, 400)
         finally:
             db.close()

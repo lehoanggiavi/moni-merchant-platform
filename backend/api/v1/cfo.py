@@ -1,7 +1,7 @@
 """Industry-Adaptive CFO Core API endpoints (Step #1 — Ready)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Body, Depends, Header, status
 from sqlalchemy.orm import Session
 
 from backend.core.database import get_db
@@ -12,6 +12,7 @@ from backend.schemas.cfo import (
     CustomerDebtCollectRequest,
     CustomerDebtCreateRequest,
     DepositCreateRequest,
+    PayInvoiceRequest,
     PayableCreateRequest,
     ReserveAdjustRequest,
     SweepRequest,
@@ -96,12 +97,21 @@ def add_invoice(
 @router.post("/invoices/{invoice_id}/pay")
 def pay_invoice(
     invoice_id: int,
+    payload: PayInvoiceRequest | None = Body(default=None),
     x_idempotency_key: str = Header(default="", alias="X-Idempotency-Key"),
     user=Depends(require_roles("owner")),
     db: Session = Depends(get_db),
 ):
     merchant = get_owner_merchant(db, user)
-    return pay_payable(db, merchant, user, invoice_id, idempotency_key=x_idempotency_key)
+    return pay_payable(
+        db,
+        merchant,
+        user,
+        invoice_id,
+        idempotency_key=x_idempotency_key,
+        pay_amount=payload.pay_amount if payload is not None else None,
+        payment_channel=payload.payment_channel if payload is not None else "bank_transfer",
+    )
 
 
 @router.get("/customer-debts")

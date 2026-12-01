@@ -1,6 +1,6 @@
 /* HTTP & JWT Client Wrapper for Moni Merchant Platform */
 
-const TOKEN_KEY = "moni_platform_jwt";
+const TOKEN_KEY = window.MONI_TOKEN_KEY || "moni_platform_jwt";
 
 function getToken() {
   return localStorage.getItem(TOKEN_KEY) || "";

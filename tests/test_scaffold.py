@@ -55,6 +55,7 @@ class ScaffoldTestCase(unittest.TestCase):
             "/api/v1/cfo/status",
             "/api/v1/staff/status",
             "/api/v1/admin/status",
+            "/api/v1/admin/risk-events",
         ):
             self.assertIn(expected, paths)
 
@@ -62,6 +63,13 @@ class ScaffoldTestCase(unittest.TestCase):
         self.assertIn("Moni Merchant", html)
         self.assertNotIn("Trạng thái Khung &amp; Kiểm tra RBAC", html)
         self.assertNotIn("companion-panel", html)
+        self.assertNotIn("adminStage", html)
+        self.assertNotIn("admin@momo.vn", html)
+        self.assertIn("moni_user_jwt", html)
+
+        admin_html = (ROOT_DIR / "frontend" / "admin.html").read_text(encoding="utf-8")
+        self.assertIn("moni_admin_jwt", admin_html)
+        self.assertIn("MoMo M4B", admin_html)
 
     def test_02_auth_seed_logins_and_me(self) -> None:
         from backend.api.v1.auth import get_me, login
@@ -163,6 +171,11 @@ class ScaffoldTestCase(unittest.TestCase):
             self.assertEqual(staff_status(user=staff_guard(current_user=staff_u)).state, "ready")
             self.assertEqual(admin_status(user=admin_guard(current_user=admin_u)).state, "ready")
             self.assertEqual(copilot_status(user=owner_guard(current_user=owner_u)).state, "ready")
+
+            from backend.api.v1.admin import read_admin_overview
+            adm_ov = read_admin_overview(user=admin_guard(current_user=admin_u), db=db)
+            self.assertIn("risk_events", adm_ov)
+            self.assertIn("ml_benchmark", adm_ov)
 
             # Remaining skeleton stubs raise 501 Not Implemented
             for fn, usr in ((get_tax_summary, owner_u), (save_tax_filing, owner_u)):

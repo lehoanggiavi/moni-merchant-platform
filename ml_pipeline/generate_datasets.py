@@ -1,8 +1,8 @@
-"""Reproducible Dataset Generator for Moni Merchant Risk Guard (3 Closed-Loop Scenarios).
+"""Reproducible Dataset Generator for Moni Merchant Risk Guard (10 Paired Business Scenarios #1-#10).
 
 Generates:
-1. ml_pipeline/data/refund_pos_dataset.csv       (~12,000+ POS refund events with Hard Negatives)
-2. ml_pipeline/data/b2b_vendor_dataset.csv       (~6,000+ B2B vendor payouts with bank-switch Hard Negatives)
+1. ml_pipeline/data/refund_pos_dataset.csv       (~12,000+ POS refund events: #8, #9, #10 + Hard Negatives)
+2. ml_pipeline/data/b2b_vendor_dataset.csv       (~6,000+ B2B vendor payouts: #1-#7 + Hard Negatives)
 3. ml_pipeline/data/vn_scam_messages_dataset.csv (~2,400+ Vietnamese SMS/Zalo messages grouped by template)
 4. ml_pipeline/data/dataset_manifest.json        (Schema, distributions & Hard-Negative summary)
 """
@@ -45,17 +45,27 @@ def generate_refund_pos_csv(out_path: Path, seed: int = 2026) -> Dict[str, int]:
                 hour = int(rng.choice([9, 11, 14, 17, 20, 22, 23], p=[0.1, 0.16, 0.18, 0.18, 0.16, 0.14, 0.08]))
 
                 if is_hn:
-                    # Hard Negative: late-evening F&B refund or rainy-day burst, OR weekend secondary POS
+                    # Hard Negative: Scenario #10 (valid multi-part partial refund <= 1.0) or late-evening F&B refund
                     # Has genuine original order & matches source account!
                     hour = int(rng.choice([18, 21, 22, 23]))
-                    ref_ratio = float(rng.uniform(0.35, 1.05))
-                    recent_1h = int(rng.integers(2, 6))
-                    smurf_cnt = int(rng.choice([0, 1, 2, 3], p=[0.66, 0.20, 0.10, 0.04]))
-                    repeat_cnt = int(rng.choice([0, 1, 2, 3], p=[0.74, 0.17, 0.06, 0.03]))
-                    shift_ratio = float(rng.uniform(0.06, 0.28))
-                    unusual_dev = 1 if (has_second_pos and rng.random() < 0.55) else 0
+                    is_s10 = rng.random() < 0.45
+                    if is_s10:
+                        ref_ratio = float(rng.uniform(0.45, 0.98))
+                        recent_1h = int(rng.integers(1, 4))
+                        smurf_cnt = 0
+                        repeat_cnt = 0
+                        shift_ratio = float(rng.uniform(0.05, 0.22))
+                        unusual_dev = 0
+                        ftype = "valid_partial_multi_refund"
+                    else:
+                        ref_ratio = float(rng.uniform(0.35, 1.0))
+                        recent_1h = int(rng.integers(2, 6))
+                        smurf_cnt = int(rng.choice([0, 1, 2], p=[0.74, 0.18, 0.08]))
+                        repeat_cnt = int(rng.choice([0, 1, 2], p=[0.80, 0.14, 0.06]))
+                        shift_ratio = float(rng.uniform(0.06, 0.28))
+                        unusual_dev = 1 if (has_second_pos and rng.random() < 0.55) else 0
+                        ftype = "hard_negative_legit"
                     hard_neg_cnt += 1
-                    ftype = "hard_negative_legit"
                 else:
                     ref_ratio = float(rng.uniform(0.20, 1.0))
                     recent_1h = int(rng.choice([0, 1, 2], p=[0.72, 0.22, 0.06]))
@@ -88,16 +98,29 @@ def generate_refund_pos_csv(out_path: Path, seed: int = 2026) -> Dict[str, int]:
                 ])
                 event_id += 1
 
-            # Fraud injection (~5-6% of total): multi-signal abuse (never hour-only shortcut)
-            if rng.random() < 0.09:
-                ftype = str(rng.choice(["smurfing", "orphan_refund", "mule_trap"], p=[0.42, 0.30, 0.28]))
+            # Fraud injection (~6% of total): Scenarios #8 exceed_remaining, #9 smurfing_sequence, orphan_refund, mule_trap
+            if rng.random() < 0.10:
+                ftype = str(rng.choice(
+                    ["exceed_remaining", "smurfing_sequence", "orphan_refund", "mule_trap"],
+                    p=[0.24, 0.34, 0.22, 0.20],
+                ))
                 hour = int(rng.choice([10, 14, 19, 21, 22, 23]))
-                orig_amt = float(round(rng.uniform(150_000, 600_000), -3))
-                if ftype == "smurfing":
-                    has_orig = int(rng.choice([0, 1], p=[0.30, 0.70]))
+                orig_amt = float(round(rng.uniform(150_000, 650_000), -3))
+                if ftype == "exceed_remaining":
+                    has_orig = 1
+                    ref_ratio = float(rng.uniform(1.12, 2.20))
+                    ref_amt = float(round(orig_amt * ref_ratio, -3))
+                    dest_match = int(rng.choice([0, 1], p=[0.40, 0.60]))
+                    recent_1h = int(rng.integers(1, 5))
+                    smurf_cnt = int(rng.choice([0, 1, 2], p=[0.50, 0.35, 0.15]))
+                    repeat_cnt = int(rng.integers(1, 4))
+                    shift_ratio = float(rng.uniform(0.14, 0.45))
+                    unusual_dev = int(rng.choice([0, 1], p=[0.60, 0.40]))
+                elif ftype == "smurfing_sequence":
+                    has_orig = int(rng.choice([0, 1], p=[0.28, 0.72]))
                     ref_amt = float(round(rng.uniform(360_000, 495_000), -3))
-                    ref_ratio = float(rng.uniform(0.70, 1.40)) if has_orig else float(rng.uniform(1.4, 2.5))
-                    dest_match = int(rng.choice([0, 1], p=[0.65, 0.35]))
+                    ref_ratio = float(rng.uniform(0.75, 1.40)) if has_orig else float(rng.uniform(1.4, 2.5))
+                    dest_match = int(rng.choice([0, 1], p=[0.68, 0.32]))
                     recent_1h = int(rng.integers(2, 7))
                     smurf_cnt = int(rng.integers(1, 6))
                     repeat_cnt = int(rng.integers(1, 6))
@@ -162,7 +185,7 @@ def generate_refund_pos_csv(out_path: Path, seed: int = 2026) -> Dict[str, int]:
 
 
 def generate_b2b_vendor_csv(out_path: Path, seed: int = 2027) -> Dict[str, int]:
-    """Generate 120 days across 60 SMEs of B2B payouts + legitimate bank switches vs white-STK scams."""
+    """Generate 120 days across 60 SMEs covering Scenarios #1-#7 (duplicates, installments, recurring, bank switches, over-invoicing)."""
     rng = np.random.default_rng(seed)
     rows: List[List[object]] = []
     tx_id = 1
@@ -174,43 +197,101 @@ def generate_b2b_vendor_csv(out_path: Path, seed: int = 2027) -> Dict[str, int]:
         for day in range(1, 121):
             avg_amt = float(round(rng.uniform(3_500_000, 18_000_000), -5))
             r_draw = rng.random()
-            if r_draw < 0.72:
+            if r_draw < 0.66:
                 # Normal payment to known verified STK
-                amt = float(round(avg_amt * rng.uniform(0.75, 1.35), -4))
+                amt = float(round(avg_amt * rng.uniform(0.75, 1.25), -4))
                 rows.append([
                     tx_id, day, m_idx, ind, amt, avg_amt, round(amt / avg_amt, 4),
-                    1, 1, round(float(rng.uniform(0.85, 1.0)), 4), 0, 0, 0, 0, 0, "trusted_stk", 0
+                    1, 1, round(float(rng.uniform(0.85, 1.0)), 4), 0, 0, 0, 0,
+                    0, 0, 0, 0, 0,
+                    0, "trusted_stk", 0,
                 ])
-            elif r_draw < 0.86:
-                # Hard Negative: Genuine supplier changing bank or brand new vendor (keeps legal entity)
-                amt = float(round(avg_amt * rng.uniform(0.80, 1.25), -4))
-                known_v = int(rng.choice([0, 1], p=[0.3, 0.7]))
-                sim = float(rng.uniform(0.70, 1.0)) if known_v else float(rng.uniform(0.3, 0.7))
-                rows.append([
-                    tx_id, day, m_idx, ind, amt, avg_amt, round(amt / avg_amt, 4),
-                    known_v, 0, round(sim, 4), 0,
-                    int(rng.choice([0, 1], p=[0.90, 0.10])), 0, 0, 1, "legit_new_bank", 0
-                ])
-                hard_neg_cnt += 1
-            else:
-                # Wait: inject realistic fraud at ~6% overall (so filter below creates ~6-7%)
-                if rng.random() < 0.45:
-                    amt = float(round(avg_amt * rng.uniform(0.95, 1.90), -4))
-                    in_red = 1 if rng.random() < 0.25 else 0
+            elif r_draw < 0.85:
+                # Hard Negatives: #3 valid partial installment, #4 recurring new period, #6 legit bank switch
+                hn_type = str(rng.choice(
+                    ["valid_partial_installment", "valid_recurring_new_period", "legit_new_bank"],
+                    p=[0.30, 0.35, 0.35],
+                ))
+                if hn_type == "valid_partial_installment":
+                    amt = float(round(avg_amt * rng.uniform(0.35, 0.65), -4))
                     rows.append([
                         tx_id, day, m_idx, ind, amt, avg_amt, round(amt / avg_amt, 4),
-                        1, 0, round(float(rng.uniform(0.0, 0.25)), 4),
-                        int(rng.choice([0, 1], p=[0.20, 0.80])),
-                        int(rng.choice([0, 1], p=[0.18, 0.82])),
-                        int(rng.choice([0, 1], p=[0.25, 0.75])),
-                        in_red, 0, "white_stk_impersonation" if in_red == 0 else "red_label_stk", 1
+                        1, 1, round(float(rng.uniform(0.90, 1.0)), 4), 0, 0, 0, 0,
+                        0, 0, 0, 1, 0,
+                        1, hn_type, 0,
                     ])
+                elif hn_type == "valid_recurring_new_period":
+                    amt = avg_amt
+                    rows.append([
+                        tx_id, day, m_idx, ind, amt, avg_amt, 1.0,
+                        1, 1, 1.0, 0, 0, 0, 0,
+                        0, 0, 1, 0, 0,
+                        1, hn_type, 0,
+                    ])
+                else:  # #6 legit_new_bank (same legal entity, non-personal, no urgency)
+                    amt = float(round(avg_amt * rng.uniform(0.80, 1.22), -4))
+                    known_v = int(rng.choice([0, 1], p=[0.25, 0.75]))
+                    sim = float(rng.uniform(0.75, 1.0)) if known_v else float(rng.uniform(0.4, 0.75))
+                    rows.append([
+                        tx_id, day, m_idx, ind, amt, avg_amt, round(amt / avg_amt, 4),
+                        known_v, 0, round(sim, 4), 0,
+                        int(rng.choice([0, 1], p=[0.90, 0.10])), 0, 0,
+                        0, 0, 0, 0, 0,
+                        1, hn_type, 0,
+                    ])
+                hard_neg_cnt += 1
+            else:
+                # Anomaly / Fraud injection (~7% overall): #1 exact_dup, #2 fuzzy_dup, #5 impersonation/red_label, #7 over_invoiced
+                if rng.random() < 0.50:
+                    f_draw = str(rng.choice(
+                        ["exact_duplicate_paid", "fuzzy_duplicate_suspected", "b2b_impersonation", "over_invoiced_dispute"],
+                        p=[0.22, 0.22, 0.36, 0.20],
+                    ))
+                    if f_draw == "exact_duplicate_paid":
+                        amt = avg_amt
+                        rows.append([
+                            tx_id, day, m_idx, ind, amt, avg_amt, 1.0,
+                            1, 1, 1.0, 0, 0, 0, 0,
+                            1, 0, 0, 0, 0,
+                            0, f_draw, 1,
+                        ])
+                    elif f_draw == "fuzzy_duplicate_suspected":
+                        amt = float(round(avg_amt * rng.uniform(0.96, 1.04), -4))
+                        rows.append([
+                            tx_id, day, m_idx, ind, amt, avg_amt, round(amt / avg_amt, 4),
+                            1, 1, round(float(rng.uniform(0.85, 1.0)), 4), 0, 0, 0, 0,
+                            0, 1, 0, 0, 0,
+                            0, f_draw, 1,
+                        ])
+                    elif f_draw == "over_invoiced_dispute":
+                        amt = float(round(avg_amt * rng.uniform(1.28, 1.85), -4))
+                        rows.append([
+                            tx_id, day, m_idx, ind, amt, avg_amt, round(amt / avg_amt, 4),
+                            1, 1, round(float(rng.uniform(0.88, 1.0)), 4), 0, 0, 0, 0,
+                            0, 0, 0, 0, 1,
+                            0, f_draw, 1,
+                        ])
+                    else:  # #5 b2b_impersonation or red_label
+                        amt = float(round(avg_amt * rng.uniform(0.95, 1.90), -4))
+                        in_red = 1 if rng.random() < 0.25 else 0
+                        rows.append([
+                            tx_id, day, m_idx, ind, amt, avg_amt, round(amt / avg_amt, 4),
+                            1, 0, round(float(rng.uniform(0.0, 0.25)), 4),
+                            int(rng.choice([0, 1], p=[0.20, 0.80])),
+                            int(rng.choice([0, 1], p=[0.18, 0.82])),
+                            int(rng.choice([0, 1], p=[0.25, 0.75])),
+                            in_red,
+                            0, 0, 0, 0, 0,
+                            0, "white_stk_impersonation" if in_red == 0 else "red_label_stk", 1,
+                        ])
                     fraud_cnt += 1
                 else:
                     amt = float(round(avg_amt * rng.uniform(0.85, 1.2), -4))
                     rows.append([
                         tx_id, day, m_idx, ind, amt, avg_amt, round(amt / avg_amt, 4),
-                        1, 1, 1.0, 0, 0, 0, 0, 0, "trusted_stk", 0
+                        1, 1, 1.0, 0, 0, 0, 0,
+                        0, 0, 0, 0, 0,
+                        0, "trusted_stk", 0,
                     ])
             tx_id += 1
 
@@ -218,6 +299,7 @@ def generate_b2b_vendor_csv(out_path: Path, seed: int = 2027) -> Dict[str, int]:
         "tx_id", "day", "merchant_id", "industry", "amount", "avg_vendor_amount", "amount_ratio",
         "is_known_vendor", "is_known_account", "holder_similarity", "is_personal_holder",
         "has_urgency_text", "has_bank_maintenance_excuse", "in_global_red_label",
+        "same_code_paid", "fuzzy_dup_within_10d", "is_new_billing_period", "is_partial_installment", "amount_exceeds_confirmed",
         "is_hard_negative", "fraud_type", "label",
     ]
     with open(out_path, "w", newline="", encoding="utf-8") as f:

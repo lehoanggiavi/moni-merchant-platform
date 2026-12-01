@@ -19,6 +19,7 @@ from backend.models.entities import (
     LedgerEntry,
     Merchant,
     RedLabelCandidate,
+    RiskEvent,
     SupplierInvoice,
     TttTransfer,
     User,
@@ -34,6 +35,7 @@ from backend.schemas.cfo import (
 from backend.services.audit_service import write_audit_log
 
 FIXED_COST_GROUPS = {"mat_bang", "luong", "luong_tho", "kho_bai"}
+ACTIVE_PAYABLE_STATUSES = {"pending", "partial", "on_hold_verification"}
 
 
 def load_industry_profiles() -> Dict[str, Any]:
@@ -191,9 +193,13 @@ def _project_14_days(
         outflow = daily_baseline_outflow
         due_notes: List[str] = []
         for inv_item in due_by_date.get(d_iso, []):
-            outflow += float(inv_item["amount"])
-            amt_m = float(inv_item["amount"]) / 1_000_000.0
-            due_notes.append(f"{inv_item['supplier_name']} ({amt_m:.1f}tr)")
+            rem_val = float(inv_item.get("remaining_amount", inv_item["amount"]))
+            if rem_val <= 0:
+                continue
+            outflow += rem_val
+            amt_m = rem_val / 1_000_000.0
+            hold_tag = " [Giữ xác minh]" if inv_item.get("status") == "on_hold_verification" else ""
+            due_notes.append(f"{inv_item['supplier_name']} ({amt_m:.1f}tr{hold_tag})")
 
         running = round(running + inflow - outflow)
         if running < min_projected:
@@ -359,20 +365,35 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
     payables_out: List[Dict[str, Any]] = []
     upcoming_7d = 0.0
     total_pending_payables = 0.0
+    on_hold_payables_total = 0.0
+    total_disputed_payables = 0.0
     has_itemized_fixed = False
 
     for inv in invoices:
         due_d = date.fromisoformat(inv.due_date)
         days_left = (due_d - cur_date).days
         amt = float(inv.amount)
+        paid_amt = float(getattr(inv, "paid_amount", 0.0) or 0.0)
+        if inv.status == "paid":
+            paid_amt = amt
+        remaining_amt = 0.0 if inv.status in ("paid", "duplicate_rejected", "cancelled") else max(0.0, amt - paid_amt)
+        disputed_amt = float(getattr(inv, "disputed_amount", 0.0) or 0.0)
+        bill_period = getattr(inv, "billing_period", "") or (inv.due_date[:7] if inv.due_date else cur_date.strftime("%Y-%m"))
+        tax_doc = getattr(inv, "tax_doc_status", "pending_doc") or "pending_doc"
+
         item = {
             "id": inv.id,
             "supplier_name": inv.supplier_name,
             "invoice_code": inv.invoice_code,
             "amount": amt,
+            "paid_amount": paid_amt,
+            "remaining_amount": remaining_amt,
+            "disputed_amount": disputed_amt,
             "due_date": inv.due_date,
             "days_left": days_left,
             "expense_group": inv.expense_group,
+            "billing_period": bill_period,
+            "tax_doc_status": tax_doc,
             "account_number": inv.account_number,
             "account_holder": inv.account_holder,
             "bank_name": inv.bank_name,
@@ -382,16 +403,20 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
             "payment_method": inv.payment_method,
         }
         payables_out.append(item)
-        if inv.status == "pending":
-            total_pending_payables += amt
+        if inv.status in ACTIVE_PAYABLE_STATUSES and remaining_amt > 0:
+            # Principle 1: obligations stay counted in CFO & forecast even while on_hold_verification!
+            total_pending_payables += remaining_amt
+            total_disputed_payables += disputed_amt
+            if inv.status == "on_hold_verification":
+                on_hold_payables_total += remaining_amt
             if inv.expense_group in FIXED_COST_GROUPS and days_left <= 14:
                 has_itemized_fixed = True
             if inv.expense_group in group_totals:
-                group_totals[inv.expense_group] += amt
+                group_totals[inv.expense_group] += remaining_amt
             else:
-                group_totals[inv.expense_group] = amt
+                group_totals[inv.expense_group] = remaining_amt
             if days_left <= 7:
-                upcoming_7d += amt
+                upcoming_7d += remaining_amt
             due_by_date.setdefault(inv.due_date, []).append(item)
 
     denom_payables = max(1.0, total_pending_payables)
@@ -462,7 +487,7 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
 
     # History-aware 14-day forecast (EWMA weekday/weekend + damped trend + itemized COD/payables)
     rev_profile = _learn_merchant_revenue_profile(db, merchant, cur_date)
-    pending_invs = [p for p in payables_out if p["status"] == "pending"]
+    pending_invs = [p for p in payables_out if p["status"] in ACTIVE_PAYABLE_STATUSES and p["remaining_amount"] > 0]
     pending_cods = [c for c in cod_batches if c["status"] == "pending"]
     forecast_res = _project_14_days(
         cur_date=cur_date,
@@ -562,6 +587,8 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
             "cash_on_hand": wallet,
             "upcoming_payables_7d": upcoming_7d,
             "total_pending_payables": total_pending_payables,
+            "on_hold_payables_total": on_hold_payables_total,
+            "total_disputed_payables": total_disputed_payables,
             "escrow_deposit_locked": escrow_deposit,
             "safety_buffer": safety_buffer,
             "cod_pending_excluded": cod_pending,
@@ -681,6 +708,7 @@ def create_payable(db: Session, merchant: Merchant, user: User, payload: Payable
     cur_date = get_settings().today
     due_iso = payload.due_date or (cur_date + timedelta(days=5)).isoformat()
     inv_code = payload.invoice_code or f"PC-{secrets.token_hex(2).upper()}"
+    bill_period = payload.billing_period.strip() or due_iso[:7]
     inv = SupplierInvoice(
         merchant_id=merchant.id,
         supplier_name=payload.supplier_name.strip(),
@@ -691,10 +719,16 @@ def create_payable(db: Session, merchant: Merchant, user: User, payload: Payable
         account_holder=(payload.account_holder or payload.supplier_name).strip().upper(),
         bank_name=payload.bank_name.strip(),
         expense_group=payload.expense_group.strip(),
+        billing_period=bill_period,
         note=payload.note.strip() or "Khoản phải trả mới",
         status="pending",
     )
     db.add(inv)
+    db.flush()
+
+    from backend.services.safety_service import screen_new_payable
+    safety_alert = screen_new_payable(db, merchant, user, inv)
+
     db.commit()
     db.refresh(inv)
     write_audit_log(
@@ -707,7 +741,7 @@ def create_payable(db: Session, merchant: Merchant, user: User, payload: Payable
         status_code=201,
         detail=f"{inv.supplier_name} ({inv.expense_group}): {inv.amount:,.0f}đ",
     )
-    return {"ok": True, "invoice_id": inv.id, "dashboard": get_cfo_dashboard(db, merchant)}
+    return {"ok": True, "invoice_id": inv.id, "safety_alert": safety_alert, "dashboard": get_cfo_dashboard(db, merchant)}
 
 
 def pay_payable(
@@ -716,8 +750,10 @@ def pay_payable(
     user: User,
     invoice_id: int,
     idempotency_key: str = "",
+    pay_amount: Optional[float] = None,
+    payment_channel: str = "bank_transfer",
 ) -> Dict[str, Any]:
-    scope = f"cfo_pay_inv:{merchant.id}:{invoice_id}"
+    scope = f"cfo_pay_inv:{merchant.id}:{invoice_id}:{round(pay_amount or 0)}"
     cached = lookup_idempotent_response(db, idempotency_key, scope)
     if cached is not None:
         return cached["body"]
@@ -729,8 +765,8 @@ def pay_payable(
     )
     if inv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy khoản phải trả.")
-    if inv.status == "paid":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Khoản này đã được thanh toán.")
+    if inv.status in ("paid", "duplicate_rejected", "cancelled"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Khoản này đã được thanh toán hoặc đã hủy.")
 
     if inv.account_number:
         red = (
@@ -757,32 +793,60 @@ def pay_payable(
                 detail=f"Chặn thanh toán khẩn cấp: STK {inv.account_number} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red.reason}).",
             )
 
-    amt = float(inv.amount)
-    wallet = float(merchant.wallet_balance)
-    ttt = float(merchant.ttt_balance)
-    escrow = float(merchant.escrow_deposit_balance or 0.0)
-    spendable_wallet = max(0.0, wallet - escrow)
+    total_amt = float(inv.amount)
+    already_paid = float(inv.paid_amount or 0.0)
+    remaining = max(0.0, total_amt - already_paid)
+    if remaining <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Hóa đơn này đã trả đủ toàn bộ số tiền.")
 
-    if spendable_wallet + ttt < amt:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Số dư khả dụng (không gồm {escrow:,.0f}đ tiền cọc khóa cứng) chỉ còn {spendable_wallet + ttt:,.0f}đ.",
-        )
-
-    if spendable_wallet >= amt:
-        merchant.wallet_balance = wallet - amt
-        method_used = "wallet"
+    if pay_amount is not None:
+        if float(pay_amount) > remaining + 1.0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Số tiền trả ({pay_amount:,.0f}đ) vượt quá phần còn lại phải trả ({remaining:,.0f}đ).",
+            )
+        amt = float(pay_amount)
     else:
-        shortfall = amt - spendable_wallet
-        merchant.wallet_balance = wallet - spendable_wallet
-        merchant.ttt_balance = ttt - shortfall
-        method_used = "wallet+ttt"
+        amt = remaining
+
+    if payment_channel == "cash":
+        method_used = "cash"
+    else:
+        wallet = float(merchant.wallet_balance)
+        ttt = float(merchant.ttt_balance)
+        escrow = float(merchant.escrow_deposit_balance or 0.0)
+        spendable_wallet = max(0.0, wallet - escrow)
+
+        if spendable_wallet + ttt < amt:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Số dư khả dụng (không gồm {escrow:,.0f}đ tiền cọc khóa cứng) chỉ còn {spendable_wallet + ttt:,.0f}đ.",
+            )
+
+        if spendable_wallet >= amt:
+            merchant.wallet_balance = wallet - amt
+            method_used = "wallet"
+        else:
+            shortfall = amt - spendable_wallet
+            merchant.wallet_balance = wallet - spendable_wallet
+            merchant.ttt_balance = ttt - shortfall
+            method_used = "wallet+ttt"
 
     today_iso = get_settings().today.isoformat()
-    inv.status = "paid"
-    inv.paid_date = today_iso
+    inv.paid_amount = round(already_paid + amt, 2)
+    is_fully_paid = inv.paid_amount >= total_amt - 1.0
+    inv.status = "paid" if is_fully_paid else "partial"
+    if is_fully_paid:
+        inv.paid_amount = total_amt
+        inv.paid_date = today_iso
     inv.payment_method = method_used
 
+    # Principle 2: Independent Tax Doc Validation (cash >= 5M flagged even when Safety allowed)
+    tax_doc_status = "cash_over_5m_warn" if (payment_channel == "cash" and amt >= 5_000_000.0) else "tax_eligible"
+    if getattr(inv, "tax_doc_status", "") != "cash_over_5m_warn":
+        inv.tax_doc_status = tax_doc_status
+
+    part_label = f" (Đợt {inv.paid_amount:,.0f}/{total_amt:,.0f}đ)" if not is_fully_paid else ""
     db.add(
         LedgerEntry(
             merchant_id=merchant.id,
@@ -790,17 +854,32 @@ def pay_payable(
             entry_time="10:30",
             direction="out",
             amount=amt,
-            channel="bank_transfer",
+            channel=payment_channel if payment_channel == "cash" else "bank_transfer",
             counterparty=inv.supplier_name,
             account_number=inv.account_number,
             account_holder=inv.account_holder,
-            note=f"Thanh toán {inv.invoice_code} ({inv.expense_group})",
+            note=f"Thanh toán {inv.invoice_code}{part_label} ({inv.expense_group})",
             flow_type="cogs" if inv.expense_group in ("nguyen_lieu", "bao_bi", "moi_si", "nhap_hang", "vat_tu") else "opex",
             category=inv.expense_group,
+            invoice_id=inv.id,
+            tax_doc_status=tax_doc_status,
             is_verified_vendor=True,
             created_by_user_id=user.id,
         )
     )
+    pending_evs = (
+        db.query(RiskEvent)
+        .filter(RiskEvent.merchant_id == merchant.id, RiskEvent.owner_feedback == "pending")
+        .all()
+    )
+    for ev in pending_evs:
+        try:
+            ctx = json.loads(ev.context_json or "{}")
+        except ValueError:
+            ctx = {}
+        if ctx.get("invoice_id") == inv.id:
+            ev.owner_feedback = "resolved"
+
     db.commit()
     db.refresh(merchant)
 
@@ -809,13 +888,22 @@ def pay_payable(
         actor_email=user.email,
         actor_role=user.role,
         merchant_id=merchant.id,
-        action="PAY_PAYABLE",
+        action="PAY_PAYABLE" if is_fully_paid else "PAY_PAYABLE_PARTIAL",
         resource=f"/api/v1/cfo/invoices/{invoice_id}/pay",
         status_code=200,
-        detail=f"Trả {inv.supplier_name} {amt:,.0f}đ qua {method_used}",
+        detail=f"Trả {inv.supplier_name} {amt:,.0f}đ qua {method_used}{part_label}",
     )
 
-    resp = {"ok": True, "invoice_id": inv.id, "method_used": method_used, "dashboard": get_cfo_dashboard(db, merchant)}
+    resp = {
+        "ok": True,
+        "invoice_id": inv.id,
+        "paid_now": amt,
+        "remaining_after": max(0.0, total_amt - inv.paid_amount),
+        "invoice_status": inv.status,
+        "tax_doc_status": tax_doc_status,
+        "method_used": method_used,
+        "dashboard": get_cfo_dashboard(db, merchant),
+    }
     save_idempotent_response(db, idempotency_key, scope, 200, resp)
     return resp
 
@@ -1175,7 +1263,7 @@ def simulate_cashflow_plan(
     unlocked_limit = float(dash["vay_nhanh"]["unlocked_limit"])
     rev_profile = dash["forecast"].get("model_meta") or _learn_merchant_revenue_profile(db, merchant, cur_date)
 
-    sim_invoices = [dict(p) for p in dash["payables"] if p["status"] == "pending"]
+    sim_invoices = [dict(p) for p in dash["payables"] if p["status"] in ACTIVE_PAYABLE_STATUSES and p["remaining_amount"] > 0]
     inv_map = {int(p["id"]): p for p in sim_invoices}
     debt_map = {int(d["id"]): dict(d) for d in dash["customer_debts"] if d["status"] == "unpaid"}
     sim_cods = [dict(c) for c in dash["cod_batches"] if c["status"] == "pending"]
@@ -1225,16 +1313,18 @@ def simulate_cashflow_plan(
                 feasible = False
                 impact_note = "Không tìm thấy hóa đơn để chia kỳ thanh toán."
             else:
-                orig_amt = float(inv["amount"])
+                orig_amt = float(inv.get("remaining_amount", inv["amount"]))
                 pay_now = max(0.0, min(orig_amt, req_amt if req_amt > 0 else round(orig_amt * 0.4, -5)))
                 deferred_amt = orig_amt - pay_now
                 new_due = (cur_date + timedelta(days=defer_days)).isoformat()
                 inv["amount"] = pay_now
+                inv["remaining_amount"] = pay_now
                 if deferred_amt > 0:
                     sim_invoices.append({
                         **inv,
                         "id": -1000 - idx,
                         "amount": deferred_amt,
+                        "remaining_amount": deferred_amt,
                         "due_date": new_due,
                     })
                 eff_amt = deferred_amt
@@ -1264,8 +1354,10 @@ def simulate_cashflow_plan(
         elif act == "cut_optional_expense":
             inv = inv_map.get(int(target_id)) if target_id is not None else None
             if inv is not None:
-                cut_amt = min(float(inv["amount"]), req_amt if req_amt > 0 else float(inv["amount"]))
+                rem_v = float(inv.get("remaining_amount", inv["amount"]))
+                cut_amt = min(rem_v, req_amt if req_amt > 0 else rem_v)
                 inv["amount"] = max(0.0, float(inv["amount"]) - cut_amt)
+                inv["remaining_amount"] = max(0.0, rem_v - cut_amt)
                 eff_amt = cut_amt
                 impact_note = f"Cắt/hoãn khoản chi '{inv['supplier_name']}' (-{eff_amt:,.0f}đ)."
             else:
