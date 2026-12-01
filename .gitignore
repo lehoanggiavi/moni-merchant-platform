@@ -9,3 +9,8 @@ venv/
 dist/
 build/
 .DS_Store
+
+# Tài liệu chiến lược nội bộ: chỉ giữ trên máy, không đưa lên repo công khai
+CLAUDE.md
+CLAUDE_CATCHUP.md
+Mo Ta San Pham*.md
