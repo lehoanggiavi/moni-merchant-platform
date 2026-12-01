@@ -1,0 +1,5 @@
+# Không đưa tài liệu chiến lược nội bộ vào bản nộp (git archive)
+CLAUDE.md export-ignore
+Mo*Ta*San*Pham*.md export-ignore
+.env.example -export-ignore
+CLAUDE_CATCHUP.md export-ignore

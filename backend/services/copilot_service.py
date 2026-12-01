@@ -16,6 +16,7 @@ from backend.models.entities import LedgerEntry, Merchant, RiskEvent, User
 from backend.schemas.copilot import ApplyPlanRequest, CopilotAskRequest, QuickCashRequest
 from backend.services.audit_service import write_audit_log
 from backend.services.cfo_service import apply_approved_plan, get_cfo_dashboard, simulate_cashflow_plan
+from backend.services.gemini_client import call_gemini_generate_json, extract_json_object
 
 
 def _build_financial_snapshot(db: Session, merchant: Merchant) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -65,7 +66,7 @@ def _build_financial_snapshot(db: Session, merchant: Merchant) -> Tuple[Dict[str
         "unpaid_customer_debts": [
             {
                 "id": d["id"],
-                "customer_name": mask_pii(d["customer_name"]),
+                "customer_name": f"Khách #{d['id']}",  # tên khách không gửi ra LLM bên ngoài
                 "amount": d["amount"],
                 "due_date": d["due_date"],
             }
@@ -79,33 +80,16 @@ def _build_financial_snapshot(db: Session, merchant: Merchant) -> Tuple[Dict[str
         ],
         "pending_high_risk_alerts": pending_risk_cnt,
     }
+    dash["_copilot_pseudonyms"] = {f"Khách #{d['id']}": str(d["customer_name"]) for d in dash["customer_debts"]}
     return snapshot, dash
 
 
-def _extract_json_object(raw_text: str) -> Optional[Dict[str, Any]]:
-    text = raw_text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?", "", text).strip()
-        text = re.sub(r"```$", "", text).strip()
-    try:
-        obj = json.loads(text)
-        return obj if isinstance(obj, dict) else None
-    except ValueError:
-        m = re.search(r"\{.*\}", text, flags=re.DOTALL)
-        if not m:
-            return None
-        try:
-            obj = json.loads(m.group(0))
-            return obj if isinstance(obj, dict) else None
-        except ValueError:
-            return None
-
-
-def _call_qwen_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Optional[Dict[str, Any]], str]:
+def _call_llm_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Optional[Dict[str, Any]], str, str]:
     cfg = get_settings()
-    api_key = cfg.llm_api_key
-    if not api_key:
-        return None, "Chưa cấu hình DASHSCOPE_API_KEY/QWEN_API_KEY — đang dùng bộ lập kế hoạch đối chiếu nội bộ."
+    qwen_key = cfg.llm_api_key
+    gemini_key = cfg.gemini_api_key
+    if not qwen_key and not gemini_key:
+        return None, "deterministic_fallback", "Chưa cấu hình GEMINI_API_KEY hoặc DASHSCOPE_API_KEY — đang dùng bộ lập kế hoạch đối chiếu nội bộ."
 
     system_prompt = (
         "Bạn là Giám đốc Tài chính AI (Moni CFO) hỗ trợ hộ kinh doanh Việt Nam trên MoMo.\n"
@@ -114,8 +98,8 @@ def _call_qwen_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Opti
         "Chỉ dùng các action_type sau:\n"
         "- withdraw_ttt: rút tiền từ Túi Thần Tài (amount <= ttt_balance)\n"
         "- collect_debt: thu hồi nợ khách mua chịu (target_id = ID trong unpaid_customer_debts)\n"
-        "- reschedule_invoice: thương lượng giãn hạn hóa đơn (target_id = ID trong pending_payables, defer_days = 7..21)\n"
-        "- split_invoice: chia kỳ trả 1 phần đúng hạn, phần còn lại giãn sau (target_id, amount = số tiền trả đợt 1, defer_days)\n"
+        "- reschedule_invoice: thương lượng giãn hạn hóa đơn (target_id = ID trong pending_payables, defer_days = 15..21 để dời hẳn qua cửa sổ 14 ngày)\n"
+        "- split_invoice: chia kỳ trả 1 phần đúng hạn, phần còn lại giãn sau (target_id, amount = số tiền trả đợt 1, defer_days = 15..21)\n"
         "- cut_optional_expense: cắt/hoãn khoản chi không thiết yếu (target_id, amount)\n"
         "- vay_nhanh: dùng hạn mức MoMo Vay Nhanh (amount <= vay_nhanh.unlocked_limit)\n"
         "LUÔN xuất JSON hợp lệ đúng cấu trúc:\n"
@@ -148,10 +132,22 @@ def _call_qwen_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Opti
         f"Snapshot tài chính thật hiện tại (JSON):\n{json.dumps(snapshot, ensure_ascii=False)}"
     )
 
+    if gemini_key and not qwen_key:
+        parsed, note = call_gemini_generate_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=0.2,
+            thinking_level="LOW",
+            timeout=20.0,
+        )
+        if parsed and isinstance(parsed.get("options"), list) and parsed["options"]:
+            return parsed, "gemini_structured", f"Đang chạy {cfg.gemini_model} (Structured Output) + Bộ tính CFO kiểm chứng."
+        return None, "deterministic_fallback", f"{note} Đã chuyển sang bộ lập kế hoạch dự phòng."
+
     try:
         resp = httpx.post(
             cfg.llm_base_url,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            headers={"Authorization": f"Bearer {qwen_key}", "Content-Type": "application/json"},
             json={
                 "model": cfg.llm_model,
                 "temperature": 0.2,
@@ -164,15 +160,15 @@ def _call_qwen_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Opti
             timeout=18.0,
         )
         if resp.status_code != 200:
-            return None, f"Qwen API trả HTTP {resp.status_code} — đã chuyển sang bộ lập kế hoạch dự phòng."
+            return None, "deterministic_fallback", f"Qwen API trả HTTP {resp.status_code} — đã chuyển sang bộ lập kế hoạch dự phòng."
         body = resp.json()
         content = body["choices"][0]["message"]["content"]
-        parsed = _extract_json_object(content)
+        parsed = extract_json_object(content)
         if not parsed or not isinstance(parsed.get("options"), list) or not parsed["options"]:
-            return None, "Qwen trả JSON chưa đúng định dạng — đã chuyển sang bộ lập kế hoạch dự phòng."
-        return parsed, f"Đang chạy {cfg.llm_model} (Structured Output) + Bộ tính CFO kiểm chứng."
+            return None, "deterministic_fallback", "Qwen trả JSON chưa đúng định dạng — đã chuyển sang bộ lập kế hoạch dự phòng."
+        return parsed, "qwen_structured", f"Đang chạy {cfg.llm_model} (Structured Output) + Bộ tính CFO kiểm chứng."
     except Exception as exc:
-        return None, f"Không kết nối được Qwen API ({type(exc).__name__}) — đã chuyển sang bộ lập kế hoạch dự phòng."
+        return None, "deterministic_fallback", f"Không kết nối được Qwen API ({type(exc).__name__}) — đã chuyển sang bộ lập kế hoạch dự phòng."
 
 
 def _build_deterministic_candidate_options(dash: Dict[str, Any], question: str) -> Dict[str, Any]:
@@ -422,31 +418,42 @@ def ask_cfo_planner(
 ) -> Dict[str, Any]:
     snapshot, dash = _build_financial_snapshot(db, merchant)
 
-    llm_parsed, status_note = _call_qwen_structured(snapshot, payload.question)
+    llm_parsed, llm_engine_mode, status_note = _call_llm_structured(snapshot, payload.question)
     if llm_parsed is not None:
-        engine_mode = "qwen_structured"
-        plan_raw = llm_parsed
+        engine_mode = llm_engine_mode
+        from backend.services.cashflow_rag_service import _unmask_codes
+
+        plan_raw = _unmask_codes(llm_parsed, dash.get("_copilot_pseudonyms", {}))
     else:
         engine_mode = "deterministic_fallback"
         plan_raw = _build_deterministic_candidate_options(dash, payload.question)
 
     # Mandatory Calculator Re-Simulation Gate across EVERY option!
-    verified_options: List[Dict[str, Any]] = []
-    for idx, opt in enumerate(plan_raw.get("options", [])[:3]):
-        raw_steps = opt.get("steps") or []
-        sim = simulate_cashflow_plan(db, merchant, raw_steps)
-        verified_options.append({
-            "option_id": opt.get("option_id") or f"opt_{idx + 1}",
-            "title": opt.get("title") or f"Phương án {idx + 1}",
-            "summary": opt.get("summary") or "",
-            "steps": sim["validated_steps"],
-            "simulation": {
-                "before": sim["before"],
-                "after": sim["after"],
-                "solves_deficit": sim["solves_deficit"],
-                "improvement_amount": sim["improvement_amount"],
-            },
-        })
+    def _simulate_options(raw_opts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        for idx, opt in enumerate(raw_opts[:3]):
+            raw_steps = opt.get("steps") or []
+            sim = simulate_cashflow_plan(db, merchant, raw_steps)
+            out.append({
+                "option_id": opt.get("option_id") or f"opt_{idx + 1}",
+                "title": opt.get("title") or f"Phương án {idx + 1}",
+                "summary": opt.get("summary") or "",
+                "steps": sim["validated_steps"],
+                "simulation": {
+                    "before": sim["before"],
+                    "after": sim["after"],
+                    "solves_deficit": sim["solves_deficit"],
+                    "improvement_amount": sim["improvement_amount"],
+                },
+            })
+        return out
+
+    verified_options = _simulate_options(plan_raw.get("options", []))
+
+    has_deficit = float(dash["forecast"]["min_projected_wallet"]) < 0.0
+    if engine_mode != "deterministic_fallback" and has_deficit and not any(o["simulation"]["solves_deficit"] for o in verified_options):
+        det_opts = _simulate_options(_build_deterministic_candidate_options(dash, payload.question).get("options", []))
+        verified_options = (det_opts + verified_options)[:3]
 
     # Rank solutions that actually solve the deficit first
     verified_options.sort(key=lambda o: (o["simulation"]["solves_deficit"], o["simulation"]["after"]["min_projected_wallet"]), reverse=True)

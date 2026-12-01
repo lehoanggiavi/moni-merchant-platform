@@ -18,11 +18,15 @@ router = APIRouter(prefix="/copilot", tags=["8. Voice & Hybrid Qwen CFO Planner 
 @router.get("/status", response_model=ModuleStatusItem)
 def copilot_status(user=Depends(require_roles("owner"))) -> ModuleStatusItem:
     cfg = get_settings()
-    has_key = bool(cfg.llm_api_key)
-    mode_txt = f"Qwen ({cfg.llm_model})" if has_key else "Chế độ lập kế hoạch đối chiếu nội bộ (chưa gắn Qwen API Key)"
+    if cfg.llm_api_key:
+        mode_txt = f"Qwen ({cfg.llm_model})"
+    elif cfg.gemini_api_key:
+        mode_txt = f"Google Gemini ({cfg.gemini_model})"
+    else:
+        mode_txt = "Chế độ lập kế hoạch đối chiếu nội bộ (chưa gắn Gemini/Qwen API Key)"
     return ModuleStatusItem(
         module="copilot",
-        title="Moni AI Cố vấn & Lập kế hoạch Tài chính (Hybrid Qwen + CFO Re-Simulator)",
+        title="Moni AI Cố vấn & Lập kế hoạch Tài chính (Hybrid LLM + CFO Re-Simulator)",
         state="ready",
         allowed_roles=["owner"],
         next_endpoints=[

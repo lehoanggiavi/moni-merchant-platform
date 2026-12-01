@@ -1,0 +1,36 @@
+# Fly.io: 1 máy luôn chạy (không ngủ), HTTPS sẵn, WebSocket chạy được, ổ lưu bền cho SQLite.
+app = "moni-merchant-d4aa9a"
+primary_region = "sin"
+
+[build]
+
+[env]
+  APP_ENV = "production"
+  PORT = "8080"
+  DATABASE_URL = "sqlite:////data/moni_v2.db"  # bản tích hợp; moni.db cũ giữ nguyên trên volume
+  SONO_LLM_PROVIDER = "openai_compat"
+  SONO_LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+  SONO_LLM_MODEL = "gemini-3.5-flash-lite"
+  SONO_DEMO_SESSIONS_PER_HOUR = "30"
+
+[[mounts]]
+  source = "moni_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"  # code ML của partner (xgboost, scikit-learn) cần RAM

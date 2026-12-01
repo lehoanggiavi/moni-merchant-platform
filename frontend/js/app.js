@@ -44,6 +44,11 @@ const appState = {
   copilotQuestion: "Lập phương án xử lý dòng tiền 14 ngày tới và ưu tiên trả khoản nào trước?",
   lastUpdatedAt: null,
   lastSyncMs: 0,
+  cfoRagStatus: null,
+  cfoRagResult: null,
+  cfoRagLoading: false,
+  cfoRagShowSources: false,
+  cfoRagQuestion: "Dòng tiền 14 ngày tới có an toàn không và nên ưu tiên xử lý khoản nào?",
 };
 
 function formatLastUpdated(dateObj) {
@@ -62,6 +67,12 @@ function esc(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function fmtRichText(str) {
+  return esc(str)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\n/g, "<br/>");
 }
 
 function fmtVnd(val) {
@@ -152,6 +163,7 @@ async function handleRegister(evt) {
 }
 
 function logout() {
+  unmountSono();
   setToken("");
   appState.user = null;
   appState.cfo = null;
@@ -178,6 +190,10 @@ function logout() {
   appState.copilotStatus = null;
   appState.lastUpdatedAt = null;
   appState.lastSyncMs = 0;
+  appState.cfoRagStatus = null;
+  appState.cfoRagResult = null;
+  appState.cfoRagLoading = false;
+  appState.cfoRagShowSources = false;
   document.getElementById("mobileStage").classList.remove("hidden");
   document.getElementById("authView").classList.remove("hidden");
   document.getElementById("appPhoneView").classList.add("hidden");
@@ -215,12 +231,17 @@ async function loadCopilotStatus() {
   if (ok) appState.copilotStatus = data;
 }
 
+async function loadCfoRagStatus() {
+  const { ok, data } = await apiRequest("/api/v1/cfo/rag/status");
+  if (ok) appState.cfoRagStatus = data;
+}
+
 async function refreshOwnerData(silent = false) {
   const uid = appState.user?.id;
   if (!uid || appState.user.role !== "owner") return;
   const now = Date.now();
   if (silent && now - appState.lastSyncMs < 2000) return;
-  await Promise.all([loadCfoDashboard(), loadSafetyOverview(), loadMlAudit()]);
+  await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit()]);
   if (!appState.user || appState.user.id !== uid || appState.user.role !== "owner") return;
   appState.lastUpdatedAt = new Date();
   appState.lastSyncMs = Date.now();
@@ -463,9 +484,27 @@ function renderPayablesAndDebtsSection(cfo) {
       <div class="seg-tabs" style="margin-bottom:10px">
         <button class="seg-btn ${activeTab === "payables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='payables';renderOwnerPhone()">📤 Phải trả NCC</button>
         <button class="seg-btn ${activeTab === "receivables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='receivables';renderOwnerPhone()">📥 Khách mua chịu (${fmtShort(cfo.total_customer_receivables)})</button>
+        <button class="seg-btn ${activeTab === "twoway" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='twoway';renderOwnerPhone()">🤝 Khách xác nhận</button>
       </div>
     `
     : "";
+
+  if (activeTab === "twoway") {
+    // Sổ Nợ hai phía: khách xác nhận khoản nợ trong ví của họ, nợ tự gạch khi khách quét QR.
+    // Component nằm ở sono-views.js; được gắn sau khi render (mountSonoIfNeeded).
+    return `
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <h3 class="card-h">📒 Công nợ 2 chiều (Tạp hóa)</h3>
+          <a class="btn-outline-sm" href="/sono" target="_blank" rel="noopener" style="text-decoration:none">Xem hai phía ↗</a>
+        </div>
+        ${twoWaySummary}
+        ${twoWayTabs}
+        <div class="muted-sm" style="margin-bottom:8px">Khách xác nhận khoản nợ trong ví MoMo của họ. Nợ tự gạch khi khách quét QR mua hàng và chọn trả luôn nợ cũ.</div>
+        <div id="sonoMount"></div>
+      </div>
+    `;
+  }
 
   if (activeTab === "receivables") {
     const addDebtForm = appState.showAddDebtForm
@@ -1218,6 +1257,113 @@ function renderAgentActionBox(agent) {
   `;
 }
 
+function renderCashflowRagSection(cfo) {
+  const st = appState.cfoRagStatus;
+  const res = appState.cfoRagResult;
+  const hasKey = Boolean(st?.has_api_key);
+  const modelName = st?.model || "gemini-3.5-flash";
+  const corpusCnt = st?.corpus?.total_chunks ?? 0;
+
+  let resultHtml = "";
+  if (appState.cfoRagLoading) {
+    resultHtml = `<div class="callout callout-blue" style="margin-top:10px">⏳ Đang truy xuất dữ liệu dòng tiền &amp; phân tích với ${esc(modelName)}...</div>`;
+  } else if (res) {
+    const isGemini = res.engine_mode === "gemini_rag";
+    const stats = res.retrieval_stats || {};
+    const metricsHtml = (res.key_metrics || []).length
+      ? `<div class="rag-metrics">${res.key_metrics.map((m) => `<span class="rag-metric-pill">${esc(m)}</span>`).join("")}</div>`
+      : "";
+    const recsHtml = (res.action_recommendations || []).length
+      ? `<div style="margin-top:8px;font-size:12px"><strong>Khuyến nghị hành động:</strong>${res.action_recommendations.map((r) => `<div style="margin-top:3px">• ${esc(r)}</div>`).join("")}</div>`
+      : "";
+
+    let planHtml = "";
+    if (res.verified_plan) {
+      const vp = res.verified_plan;
+      const sim = vp.simulation || {};
+      const bef = sim.before || {};
+      const aft = sim.after || {};
+      const solved = Boolean(sim.solves_deficit);
+      planHtml = `
+        <div class="formula-box" style="margin-top:10px;border-color:${solved ? "#a7f3d0" : "#fde68a"}">
+          <div class="row-between" style="margin-bottom:4px">
+            <strong style="font-size:12px">${esc(vp.title)}</strong>
+            <span class="badge ${solved ? "badge-ok" : "badge-warn"}">${solved ? "✅ Hết âm quỹ" : "⚠️ Kiểm chứng mô phỏng"}</span>
+          </div>
+          <div class="formula-row"><span>Min dự báo trước</span><strong>${fmtVnd(bef.min_projected_wallet || 0)}</strong></div>
+          <div class="formula-row formula-total" style="color:${solved ? "var(--emerald)" : "var(--amber)"}"><span>Min dự báo sau</span><strong>${fmtVnd(aft.min_projected_wallet || 0)}</strong></div>
+          <button class="${solved ? "btn-emerald" : "btn-sm-momo"} btn-full" style="margin-top:8px" type="button" onclick="openRagPlanConfirmSheet()">✅ Duyệt &amp; Thực thi phương án</button>
+        </div>
+      `;
+    }
+
+    const sources = res.sources || [];
+    const sourcesHtml = appState.cfoRagShowSources
+      ? sources
+          .map(
+            (s) => `
+            <div class="rag-source-item">
+              <div class="row-between">
+                <strong>[${esc(s.ref)}] ${esc(s.title)}</strong>
+                <span class="badge badge-pink">${esc(s.source_type)} · ${s.score}</span>
+              </div>
+              <div class="muted-sm" style="margin:3px 0 0;font-size:11px">${esc(s.snippet)}</div>
+            </div>
+          `
+          )
+          .join("")
+      : "";
+
+    const followUpsHtml = (res.follow_up_questions || []).length
+      ? `<div class="quick-chips" style="margin-top:8px">${res.follow_up_questions.map((fq) => `<button class="qchip" type="button" onclick="askCashflowRag(${esc(JSON.stringify(fq))})">↪ ${esc(fq)}</button>`).join("")}</div>`
+      : "";
+
+    resultHtml = `
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb">
+        <div class="row-between" style="margin-bottom:6px">
+          <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? `✨ ${esc(res.model)} · RAG` : "🧮 RAG Nội bộ"}</span>
+          <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Gemini Embed + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
+        </div>
+        <div class="callout callout-blue" style="margin-bottom:4px">${fmtRichText(res.answer)}</div>
+        ${metricsHtml}
+        ${recsHtml}
+        ${planHtml}
+        <div style="margin-top:8px">
+          <button class="btn-outline-sm" type="button" onclick="appState.cfoRagShowSources=!appState.cfoRagShowSources;renderOwnerPhone()">
+            📚 ${appState.cfoRagShowSources ? "Ẩn" : "Xem"} ${sources.length} nguồn RAG đã truy xuất
+          </button>
+          ${sourcesHtml}
+        </div>
+        ${followUpsHtml}
+        <div class="muted-sm" style="font-size:10.5px;margin-top:6px">${esc(res.status_note || "")}</div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="card rag-card">
+      <div class="row-between" style="margin-bottom:4px">
+        <h3 class="card-h">🤖 RAG Quản lý Dòng tiền</h3>
+        <span class="badge ${hasKey ? "badge-ok" : "badge-pink"}">${hasKey ? `✨ ${esc(modelName)}` : "🧮 Offline RAG"}</span>
+      </div>
+      <div class="muted-sm" style="font-size:11.5px">
+        ${esc(st?.notes || `Truy xuất thông minh ${corpusCnt ? corpusCnt + " nguồn" : "dữ liệu"}: số dư, dự báo 14 ngày, công nợ &amp; quy tắc dòng tiền.`)}
+      </div>
+      <div class="quick-chips" style="margin:8px 0">
+        <button class="qchip" type="button" onclick="askCashflowRag('Tiền thảnh thơi hiện tại bao nhiêu và có nên quét Túi Thần Tài không?')">💧 Túi Thần Tài?</button>
+        <button class="qchip" type="button" onclick="askCashflowRag('14 ngày tới có ngày nào âm quỹ không và vì khoản nào?')">📉 Rủi ro âm quỹ?</button>
+        <button class="qchip" type="button" onclick="askCashflowRag('Công nợ khách mua chịu và Sổ Nợ hai phía ảnh hưởng dòng tiền thế nào?')">📒 Công nợ &amp; Sổ Nợ</button>
+        <button class="qchip" type="button" onclick="askCashflowRag('Có khoản phải trả nào từ 5 triệu trở lên cần lưu ý chuyển khoản không?')">🧾 Hóa đơn ≥5tr</button>
+      </div>
+      <div class="field" style="margin-bottom:8px">
+        <textarea id="cfoRagQuestionInput" class="input" rows="2" placeholder="Hỏi về dòng tiền, công nợ, Túi Thần Tài, lô COD...">${esc(appState.cfoRagQuestion)}</textarea>
+      </div>
+      <button class="btn-momo btn-full" type="button" onclick="askCashflowRag()">Phân tích dòng tiền bằng RAG</button>
+      ${resultHtml}
+    </div>
+  `;
+}
+
 function renderCopilotTab(cfo) {
   const statusNote = appState.copilotStatus?.notes || "";
   const res = appState.copilotPlanResult;
@@ -1238,8 +1384,8 @@ function renderCopilotTab(cfo) {
       <div class="card">
         <div class="row-between" style="margin-bottom:6px">
           <h3 class="card-h">💡 Phân tích từ Moni CFO</h3>
-          <span class="badge ${res.engine_mode === "qwen_structured" ? "badge-ok" : "badge-pink"}">
-            ${res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
+          <span class="badge ${res.engine_mode === "qwen_structured" || res.engine_mode === "gemini_structured" ? "badge-ok" : "badge-pink"}">
+            ${res.engine_mode === "gemini_structured" ? "✨ Gemini Structured" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
           </span>
         </div>
         <div class="callout callout-blue" style="margin-bottom:6px">
@@ -1330,7 +1476,24 @@ function renderCopilotTab(cfo) {
   `;
 }
 
+let sonoView = null;
+
+function unmountSono() {
+  if (sonoView) {
+    sonoView.destroy(); // đóng WebSocket realtime của Sổ Nợ
+    sonoView = null;
+  }
+}
+
+function mountSonoIfNeeded() {
+  const el = document.getElementById("sonoMount");
+  if (!el || typeof Sono === "undefined") return;
+  sonoView = new Sono.MerchantView(el, { getToken });
+  sonoView.mount();
+}
+
 function renderOwnerPhone() {
+  unmountSono();
   const user = appState.user;
   const cfo = appState.cfo;
   const tab = appState.ownerTab;
@@ -1467,6 +1630,8 @@ function renderOwnerPhone() {
           ${renderForecastSvg(cfo.forecast.days)}
         </div>
 
+        ${renderCashflowRagSection(cfo)}
+
         <div class="card">
           <div class="row-between">
             <div>
@@ -1552,6 +1717,7 @@ function renderOwnerPhone() {
       <span class="mnav-ico">🧾</span><span class="mnav-txt">Thuế 2026</span>
     </button>
   `;
+  mountSonoIfNeeded();
 }
 
 // Live CFO Actions
@@ -2185,12 +2351,14 @@ async function resetDemoDataAction(merchantId = null) {
     testOverride: null,
   };
   appState.copilotPlanResult = null;
+  appState.cfoRagResult = null;
+  appState.cfoRagShowSources = false;
   closeConfirmSheet();
 
   const u = appState.user;
   if (u) {
     if (u.role === "owner") {
-      await Promise.all([loadCfoDashboard(), loadSafetyOverview(), loadMlAudit()]);
+      await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit()]);
       appState.lastUpdatedAt = new Date();
       appState.lastSyncMs = Date.now();
       renderOwnerPhone();
@@ -2203,6 +2371,35 @@ async function resetDemoDataAction(merchantId = null) {
     }
   }
   showToast(data.message || "Đã khôi phục dữ liệu mẫu!");
+}
+
+async function askCashflowRag(customQuestion = null) {
+  const qEl = document.getElementById("cfoRagQuestionInput");
+  const q = (customQuestion ?? (qEl ? qEl.value : appState.cfoRagQuestion) ?? "").trim();
+  if (!q) return showToast("Vui lòng nhập câu hỏi dòng tiền.");
+  appState.cfoRagQuestion = q;
+  appState.cfoRagLoading = true;
+  appState.cfoRagShowSources = false;
+  renderOwnerPhone();
+
+  const { ok, data } = await apiRequest("/api/v1/cfo/rag/ask", {
+    method: "POST",
+    body: JSON.stringify({ question: q, top_k: 6, include_plan_simulation: true }),
+  });
+  appState.cfoRagLoading = false;
+  if (!ok) {
+    renderOwnerPhone();
+    return showToast(data?.detail || "Không truy xuất được RAG dòng tiền.");
+  }
+  appState.cfoRagResult = data;
+  renderOwnerPhone();
+}
+
+function openRagPlanConfirmSheet() {
+  const vp = appState.cfoRagResult?.verified_plan;
+  if (!vp) return;
+  appState.confirmSheet = { type: "apply_plan", option: vp };
+  renderConfirmSheet();
 }
 
 async function openMoniDeficitPlanner() {
@@ -2263,6 +2460,9 @@ async function confirmApplyPlanExecution() {
   if (!ok) return showToast(data?.detail || "Không thực thi được phương án.");
   appState.cfo = data.dashboard;
   appState.copilotPlanResult = null;
+  appState.cfoRagResult = null;
+  appState.cfoRagShowSources = false;
+  await loadCfoRagStatus();
   renderOwnerPhone();
   showToast(data.message);
 }
@@ -3203,7 +3403,7 @@ async function enterAuthenticatedShell() {
     appState.ownerTab = "cfo";
     appState.selectedPayableGroup = "all";
     appState.cfoDebtTab = "payables";
-    await Promise.all([loadCfoDashboard(), loadSafetyOverview(), loadMlAudit()]);
+    await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit()]);
     appState.lastUpdatedAt = new Date();
     appState.lastSyncMs = Date.now();
     renderOwnerPhone();
