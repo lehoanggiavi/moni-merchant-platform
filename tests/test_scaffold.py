@@ -177,11 +177,11 @@ class ScaffoldTestCase(unittest.TestCase):
             self.assertIn("risk_events", adm_ov)
             self.assertIn("ml_benchmark", adm_ov)
 
-            # Remaining skeleton stubs raise 501 Not Implemented
-            for fn, usr in ((get_tax_summary, owner_u), (save_tax_filing, owner_u)):
-                with self.assertRaises(HTTPException) as stub_err:
-                    fn(user=usr)
-                self.assertEqual(stub_err.exception.status_code, 501)
+            # Sổ Thuế 2026 đã chạy (trước là khung 501): trả số liệu bóc tách thật
+            tax = get_tax_summary(year=None, user=owner_guard(current_user=owner_u), db=db)
+            self.assertGreater(tax["revenue"]["net"], 0)
+            self.assertEqual(tax["config"]["threshold"], 1_000_000_000)
+            self.assertIsNotNone(save_tax_filing)
         finally:
             db.close()
 
