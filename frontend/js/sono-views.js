@@ -202,10 +202,14 @@ const Sono = (() => {
           this.root.innerHTML = `<div class="sn-card sn-empty">Quán chưa bật Sổ Nợ hai phía. Nhờ chủ quán bật trước.</div>`;
           return;
         }
-        if (e.status === 404) return this.renderEnable();
+        if (e.status === 404) {
+          this.industry = await this.call("GET", "/merchant/industry").catch(() => null);
+          return this.renderEnable();
+        }
         this.root.innerHTML = `<div class="sn-card sn-empty">${esc(e.message)}</div>`;
         return;
       }
+      this.industry = this.book.industry || null;
       this.renderShell();
       await this.refresh();
       this.connectWs(() => this.refresh());
@@ -213,8 +217,8 @@ const Sono = (() => {
 
     renderEnable() {
       this.root.innerHTML = `<div class="sn-card">
-        <div class="sn-label">Sổ Nợ hai phía</div>
-        <p class="sn-small sn-muted">Ghi nợ bằng một câu nói, khách xác nhận trong ví của họ, nợ tự gạch khi khách quét QR mua hàng. Không tính lãi, không tính phí.</p>
+        <div class="sn-label">Sổ Nợ hai phía${this.industry ? ` · ${esc(this.industry.title)}` : ""}</div>
+        <p class="sn-small sn-muted">${this.industry ? esc(this.industry.intro) : "Ghi nợ bằng một câu nói, khách xác nhận trong ví của họ, nợ tự gạch khi khách quét QR mua hàng."} Không tính lãi, không tính phí.</p>
         <button class="sn-btn primary" data-x="enable">Bật cho quán</button></div>`;
       this.q('[data-x="enable"]').onclick = async () => {
         if (await this.act(() => this.call("POST", "/merchant/enable"), "Đã bật.")) this.mount();
@@ -223,16 +227,19 @@ const Sono = (() => {
 
     renderShell() {
       const owner = this.mode !== "staff";
+      const ind = this.industry;
+      const samples = (ind && ind.samples && ind.samples.length) ? ind.samples : SAMPLES;
       this.root.innerHTML = `
-        <div class="sn-wallet-line"><span>${owner ? "Sổ nợ hai phía" : "Ghi nợ tại quầy"}</span><span class="sn-live" title="Realtime">live</span></div>
+        <div class="sn-wallet-line"><span>${owner ? (ind ? esc(ind.title) : "Sổ nợ hai phía") : "Ghi nợ tại quầy"}</span><span class="sn-live" title="Realtime">live</span></div>
+        ${owner && ind ? `<div class="sn-small sn-muted" style="margin:0 2px 8px">${esc(ind.intro)}</div>` : ""}
         <div class="sn-card">
           <div class="sn-label">Ghi nợ bằng giọng nói</div>
           <div class="sn-voice-row">
             <button class="sn-mic sn-rec-mic" type="button" aria-label="Giữ để nói"></button>
-            <textarea class="sn-voice-text" rows="2" placeholder="Giữ mic rồi nói, hoặc gõ: Chị Hoa đầu hẻm lấy hai gói mì với chai dầu, tám lăm nghìn"></textarea>
+            <textarea class="sn-voice-text" rows="2" placeholder="Giữ mic rồi nói, hoặc gõ: ${esc(samples[0])}"></textarea>
           </div>
           <div class="sn-row sn-gap sn-wrap"><button class="sn-btn primary" data-x="parse">Hiểu câu</button><span class="sn-hint sn-mic-hint"></span></div>
-          <div class="sn-chips sn-rec-chips">${SAMPLES.map((s) => `<button class="sn-chip" type="button">${esc(s)}</button>`).join("")}</div>
+          <div class="sn-chips sn-rec-chips">${samples.map((s) => `<button class="sn-chip" type="button">${esc(s)}</button>`).join("")}</div>
           <div class="sn-draft-box"></div>
         </div>
         <div class="sn-book-list"></div>
@@ -245,7 +252,7 @@ const Sono = (() => {
           </div>
           <div class="sn-claim-result"></div>
         </details>
-        <div class="sn-card"><div class="sn-label">Căn cứ ứng vốn nhập hàng <span class="sn-tag sim">Mô phỏng</span></div><div class="sn-capital"></div></div>` : ""}`;
+        <div class="sn-card"><div class="sn-label">Căn cứ ứng vốn ${ind && ["an_uong", "dich_vu"].includes(ind.code) ? "kinh doanh" : "nhập hàng"} <span class="sn-tag sim">Mô phỏng</span></div><div class="sn-capital"></div></div>` : ""}`;
       const text = this.q(".sn-voice-text");
       this.q('[data-x="parse"]').onclick = () => this.parse();
       text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.parse(); } });
@@ -408,7 +415,7 @@ const Sono = (() => {
           const r = await this.act(() => this.call("POST", `/relationships/${btn.dataset.rel}/link-code`));
           if (r) {
             this.q(`[data-lc="${btn.dataset.rel}"]`).innerHTML = `<div class="sn-linkcode-box">
-              <div class="sn-small sn-muted">Đưa khách nhập mã này trong ví MoMo (hết hạn sau 10 phút)</div>
+              <div class="sn-small sn-muted">${esc(this.industry && this.industry.link_hint ? this.industry.link_hint : "Đưa khách nhập mã này trong ví MoMo.")} Mã hết hạn sau 10 phút.</div>
               <div class="sn-linkcode-num">${esc(r.code)}</div></div>`;
             this.onLinkCode(r.code);
           }
@@ -580,7 +587,7 @@ const Sono = (() => {
         ? `<button class="sn-btn ghost" data-c="remind-off" data-consent="${b.reminders_consent_id}">Tắt nhắc nợ</button>`
         : `<button class="sn-btn ghost" data-c="remind-on" data-rel="${b.relationship_id}">Cho phép quán nhắc nhẹ</button>`;
       return `<div class="sn-card sn-book">
-        <div class="sn-book-head"><div>${avatar(b.shop_name.replace(/^Tạp hóa\s*(&\s*Đại lý\s*)?/i, ""))}<div><b>${esc(b.shop_name)}</b><div class="sn-small sn-muted">${b.shop_verified ? `<span class="sn-tag verified">✓ Quán đã xác minh</span> · ` : ""}${this.codeBadge(b.relationship_id, b.match_code)}</div></div></div></div>
+        <div class="sn-book-head"><div>${avatar(b.shop_name.replace(/^Tạp hóa\s*(&\s*Đại lý\s*)?/i, ""))}<div><b>${esc(b.shop_name)}</b><div class="sn-small sn-muted">${b.book_title ? `${esc(b.book_title)} · ` : ""}${b.shop_verified ? `<span class="sn-tag verified">✓ Quán đã xác minh</span> · ` : ""}${this.codeBadge(b.relationship_id, b.match_code)}</div></div></div></div>
         ${debts}
         <div class="sn-totals"><span>Đã khớp: <b>${vnd(owed)}</b>${pending ? ` · chờ bạn xác nhận: <b>${vnd(pending)}</b>` : ""}</span>${remind}</div>
       </div>`;

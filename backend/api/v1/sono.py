@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from backend.core.database import get_db
 from backend.core.idempotency import lookup_idempotent_response
 from backend.core.security import decode_access_token, require_roles, verify_password
-from backend.models.entities import IdempotencyRecord, User
+from backend.models.entities import IdempotencyRecord, Merchant, User
 from backend.models.sono import (
     SnClaimCheck,
     SnConsent,
@@ -30,6 +30,7 @@ from backend.models.sono import (
     SnPayment,
     SnRelationship,
 )
+from backend.services.sono import industry as sono_industry
 from backend.services.sono import ai, clock, ledger, realtime
 from backend.services.sono.seed import CONSENT_WORDING, grant_consent
 
@@ -154,6 +155,11 @@ def _customer(db: Session, user: User) -> SnCustomer:
         db.rollback()
         c = db.query(SnCustomer).filter(SnCustomer.user_id == user.id).one()
     return c
+
+
+def _industry(db: Session, merchant_id: str) -> str:
+    m = db.query(Merchant).filter(Merchant.id == merchant_id).first()
+    return m.industry if m is not None else sono_industry.DEFAULT_INDUSTRY
 
 
 def _profile(db: Session, merchant_id: str) -> SnMerchantProfile:
@@ -281,24 +287,35 @@ def merchant_book(user=Depends(counter_staff), db: Session = Depends(get_db)):
                                        if d.status in {"one_sided", "pending_confirm", "disputed"}),
             "debts": [_debt_out(d, rel) for d in debts],
         })
-    return {"shop_name": prof.shop_name, "wallet_id": prof.wallet_id, "relationships": out}
+    return {"shop_name": prof.shop_name, "wallet_id": prof.wallet_id, "relationships": out,
+            "industry": sono_industry.public(_industry(db, user.merchant_id))}
+
+
+@router.get("/merchant/industry")
+def merchant_industry(user=Depends(counter_staff), db: Session = Depends(get_db)):
+    """Câu chữ và câu mẫu của Sổ Nợ theo ngành của quán (dùng cả khi quán chưa bật)."""
+    return sono_industry.public(_industry(db, user.merchant_id))
 
 
 @router.post("/merchant/enable")
 def enable_sono(user=Depends(owner_only), db: Session = Depends(get_db)):
-    """Bật Sổ Nợ cho quán của chủ quán đang đăng nhập (idempotent). Bảng giá ban đầu để trống."""
-    from backend.models.entities import Merchant
-
+    """Bật Sổ Nợ cho quán của chủ quán đang đăng nhập (idempotent).
+    Bảng giá khởi tạo lấy theo ngành của quán (chủ quán sửa sau), để bước so giá có dữ liệu ngay."""
     prof = db.query(SnMerchantProfile).filter(SnMerchantProfile.merchant_id == user.merchant_id).first()
     if prof is None:
         m = db.query(Merchant).filter(Merchant.id == user.merchant_id).first()
         if m is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy cửa hàng.")
+        ind = sono_industry.profile(m.industry)
+        if not ind.get("enabled", True):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Nhóm ngành này chưa dùng Sổ Nợ hai phía.")
         prof = SnMerchantProfile(merchant_id=m.id, wallet_id=f"MW-{secrets.token_hex(4).upper()}",
-                                 shop_name=m.name, verified=True, price_book="[]")
+                                 shop_name=m.name, verified=True,
+                                 price_book=json.dumps(ind.get("price_book", []), ensure_ascii=False))
         db.add(prof)
         db.commit()
-    return {"merchant_id": prof.merchant_id, "shop_name": prof.shop_name, "wallet_id": prof.wallet_id}
+    return {"merchant_id": prof.merchant_id, "shop_name": prof.shop_name, "wallet_id": prof.wallet_id,
+            "industry": sono_industry.public(_industry(db, prof.merchant_id))}
 
 
 @router.get("/shops")
@@ -326,7 +343,8 @@ def parse_debt(body: ParseIn, user=Depends(counter_staff), db: Session = Depends
     prof = _profile(db, user.merchant_id)
     aliases = [{"id": r.id, "alias": r.merchant_alias}
                for r in db.query(SnRelationship).filter(SnRelationship.merchant_id == user.merchant_id).all()]
-    return ai.parse_text(body.text, json.loads(prof.price_book), aliases)
+    return ai.parse_text(body.text, json.loads(prof.price_book), aliases,
+                         price_mode=sono_industry.profile(_industry(db, user.merchant_id))["price_mode"])
 
 
 @router.post("/debts")
@@ -347,8 +365,9 @@ def create_debt(body: DebtCreateIn, user=Depends(counter_staff), db: Session = D
         rel = ledger.lock_relationship(db, rel.id)
     else:
         rel = ledger.create_relationship(db, user.merchant_id, body.new_alias, actor)
+    due = body.due_date or sono_industry.default_due_date(_industry(db, user.merchant_id), clock.now().date())
     debt = ledger.create_debt(db, rel, body.amount, [i.model_dump() for i in body.items], body.note,
-                              body.due_date.isoformat() if body.due_date else None, actor,
+                              due.isoformat() if due else None, actor,
                               source={"text": body.source_text} if body.source_text else None)
     dup = (db.query(SnDebt).filter(SnDebt.fingerprint == debt.fingerprint, SnDebt.id != debt.id,
                                    SnDebt.status.in_(ledger.OPEN_STATES)).first())
@@ -521,6 +540,7 @@ def my_debts(user=Depends(customer_only), db: Session = Depends(get_db)):
         out.append({
             "relationship_id": rel.id, "merchant_id": rel.merchant_id, "shop_name": prof.shop_name,
             "shop_verified": prof.verified, "match_code": _book_code(rel),
+            "book_title": sono_industry.profile(_industry(db, rel.merchant_id))["title"],
             "reminders_consent_id": getattr(_active_consent(db, cust.id, rel.id, "reminders"), "id", None),
             "link_consent_id": getattr(_active_consent(db, cust.id, rel.id, "link_ledger"), "id", None),
             "debts": [_debt_out(d, rel) for d in debts],

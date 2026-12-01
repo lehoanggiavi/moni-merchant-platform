@@ -20,7 +20,7 @@ from backend.core.security import mask_pii
 from . import rule_parser
 from .vn_text import DIGITS, norm, parse_amount_words, spoken_vnd, tokenize
 
-PROMPT_VERSION = "sono-parse-v1"
+PROMPT_VERSION = "sono-parse-v2"  # v2: prompt chung cho 4 nhóm ngành
 
 
 class ParsedItem(BaseModel):
@@ -65,10 +65,10 @@ LLM_JSON_SCHEMA: Dict[str, Any] = {
     },
 }
 
-SYSTEM_PROMPT = """Bạn chuyển câu nói của chủ tiệm tạp hóa Việt Nam thành JSON ghi sổ nợ. Chỉ trả JSON đúng schema.
-- action: ghi_no (khách lấy/mua chịu), tru_no (khách trả/đưa tiền), xoa_no (chủ quán xóa nợ), hoi (hỏi số nợ hoặc không rõ).
+SYSTEM_PROMPT = """Bạn chuyển câu nói của chủ quán nhỏ Việt Nam (tạp hóa, quán ăn uống, tiệm dịch vụ, shop online) thành JSON ghi sổ nợ. Chỉ trả JSON đúng schema.
+- action: ghi_no (khách lấy/mua chịu, ghi sổ, còn thiếu tiền dịch vụ, cộng tác viên lấy hàng), tru_no (khách trả/đưa/chuyển tiền), xoa_no (chủ quán xóa nợ), hoi (hỏi số nợ hoặc không rõ).
 - debtor_mention: nguyên văn cách gọi người nợ, gồm danh xưng (vd "chị KH_1"). Tên người đã được thay bằng mã KH_n, giữ nguyên mã.
-- amount_vnd: số tiền VND. Ở tạp hóa, không nói đơn vị thì hiểu là nghìn: "tám lăm" = 85000, "năm chục" = 50000,
+- amount_vnd: số tiền VND. Ở quán nhỏ, không nói đơn vị thì hiểu là nghìn: "tám lăm" = 85000, "năm chục" = 50000,
   "một trăm hai" = 120000, "hai trăm rưỡi" = 250000, "một củ hai" = 1200000, "hai xị" = 200000, "lăm/nhăm" = 5, "mốt" = 1, "tư" = 4.
 - amount_spoken: đúng cụm từ chỉ số tiền trong câu. Không được tự tính tổng từ giá món hàng.
 - Số đứng trước món hàng là số lượng, không phải tiền. "chục trứng" = 10 quả.
@@ -206,7 +206,9 @@ def _digit_swap(a: int, b: int) -> bool:
 
 
 def price_check(items: Sequence[Dict[str, Any]], amount: Optional[int],
-                price_book: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+                price_book: Sequence[Dict[str, Any]], mode: str = "exact") -> Dict[str, Any]:
+    """mode="exact": số tiền phải gần tổng bảng giá (±15%). mode="max" (dịch vụ ghi phần CÒN THIẾU):
+    thấp hơn giá là bình thường, chỉ hỏi lại khi vượt giá quá 15%."""
     by_alias: Dict[str, Dict[str, Any]] = {}
     for p in price_book:
         for alias in [p["name"], *p.get("aliases", [])]:
@@ -227,7 +229,7 @@ def price_check(items: Sequence[Dict[str, Any]], amount: Optional[int],
     if exp is None or amount is None:
         return result
     diff = abs(amount - exp) / exp
-    if diff <= 0.15:
+    if diff <= 0.15 or (mode == "max" and amount < exp):
         result["status"] = "ok"
     else:
         result["status"] = "mismatch"
@@ -274,7 +276,7 @@ def resolve_debtor(mention: str, aliases: Sequence[Dict[str, Any]]) -> Dict[str,
 
 
 def validate_and_enrich(raw: Dict[str, Any], text: str, price_book: Sequence[Dict[str, Any]],
-                        aliases: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+                        aliases: Sequence[Dict[str, Any]], price_mode: str = "exact") -> Dict[str, Any]:
     questions: List[str] = []
     try:
         parsed = LLMParse.model_validate(raw)
@@ -299,7 +301,7 @@ def validate_and_enrich(raw: Dict[str, Any], text: str, price_book: Sequence[Dic
         out["amount_vnd"] = None
 
     # 2) Bảng giá
-    pc = price_check([i.model_dump() for i in parsed.items], out["amount_vnd"], price_book)
+    pc = price_check([i.model_dump() for i in parsed.items], out["amount_vnd"], price_book, mode=price_mode)
     out["price_check"] = pc
     if pc["question"]:
         questions.append(pc["question"])
@@ -344,7 +346,7 @@ def validate_and_enrich(raw: Dict[str, Any], text: str, price_book: Sequence[Dic
 
 
 def parse_text(text: str, price_book: Sequence[Dict[str, Any]], aliases: Sequence[Dict[str, Any]],
-               provider: Optional[ParseProvider] = None) -> Dict[str, Any]:
+               provider: Optional[ParseProvider] = None, price_mode: str = "exact") -> Dict[str, Any]:
     provider = provider or get_provider()
     mapping: Dict[str, str] = {}
     send_text = text
@@ -371,7 +373,7 @@ def parse_text(text: str, price_book: Sequence[Dict[str, Any]], aliases: Sequenc
         raw["debtor_mention"] = ""
         raw["missing"] = sorted(set(raw.get("missing") or []) | {"debtor_mention"})
     fallback = raw.pop("_fallback_reason", None)
-    result = validate_and_enrich(raw, text, price_book, aliases)
+    result = validate_and_enrich(raw, text, price_book, aliases, price_mode=price_mode)
     result["provider"] = provider_used
     result["prompt_version"] = PROMPT_VERSION
     if fallback:

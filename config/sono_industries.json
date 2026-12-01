@@ -1,0 +1,234 @@
+{
+  "_note": "Sổ Nợ hai phía theo 4 nhóm ngành (khóa trùng Merchant.industry). Chỉ là câu chữ, câu mẫu, bảng giá khởi tạo và hạn trả mặc định; luật sổ nợ giống nhau ở mọi ngành.",
+  "ban_le": {
+    "enabled": true,
+    "title": "Khách mua chịu",
+    "debtor_noun": "khách mua chịu",
+    "intro": "Khách xác nhận khoản mua chịu trong ví MoMo của họ. Nợ tự gạch khi khách quét QR mua hàng và chọn trả luôn nợ cũ.",
+    "link_hint": "Đưa mã 6 số ở quầy, khách nhập trong ví ở lần thanh toán tới.",
+    "llm_context": "tiệm tạp hóa: khách lấy hàng mua chịu",
+    "default_due": null,
+    "samples": [
+      "Chị Hoa đầu hẻm lấy hai gói mì với chai dầu, tám lăm nghìn",
+      "Anh Tuấn xe ôm lấy ba lon bia, năm tư nghìn",
+      "Cô Lan bán rau lấy một ký gạo hai hai nghìn",
+      "Anh Tuấn xe ôm trả năm chục"
+    ],
+    "price_book": [
+      {
+        "name": "mì gói",
+        "aliases": [
+          "gói mì",
+          "mì tôm",
+          "mì"
+        ],
+        "price": 6000
+      },
+      {
+        "name": "dầu ăn",
+        "aliases": [
+          "chai dầu",
+          "dầu"
+        ],
+        "price": 73000
+      },
+      {
+        "name": "bia",
+        "aliases": [
+          "lon bia"
+        ],
+        "price": 18000
+      },
+      {
+        "name": "gạo",
+        "aliases": [
+          "ký gạo"
+        ],
+        "price": 22000
+      },
+      {
+        "name": "trứng gà",
+        "aliases": [
+          "quả trứng",
+          "trứng"
+        ],
+        "price": 3500
+      },
+      {
+        "name": "nước mắm",
+        "aliases": [
+          "chai nước mắm",
+          "mắm"
+        ],
+        "price": 42000
+      }
+    ]
+  },
+  "an_uong": {
+    "enabled": true,
+    "title": "Khách quen ghi sổ",
+    "debtor_noun": "khách ghi sổ",
+    "intro": "Khách quen, văn phòng đặt cơm ghi sổ rồi trả cuối tháng. Khách xác nhận từng lần ghi trong ví; cuối tháng quét QR một lần là gạch hết.",
+    "link_hint": "Đưa mã 6 số ở quầy thu ngân, hoặc gửi cho văn phòng đặt cơm qua tin nhắn.",
+    "llm_context": "quán cà phê, quán ăn: khách quen hoặc văn phòng ghi sổ đồ uống, phần cơm, trả cuối tháng",
+    "default_due": "end_of_month",
+    "samples": [
+      "Anh Tuấn văn phòng lấy ba phần cơm gà, một trăm sáu lăm nghìn",
+      "Chị Mai ghi hai ly bạc xỉu với một bánh mì, sáu lăm nghìn",
+      "Anh Long ghi sổ năm ly cà phê sữa, một trăm hai lăm nghìn",
+      "Chị Mai trả sáu lăm nghìn"
+    ],
+    "price_book": [
+      {
+        "name": "cà phê sữa",
+        "aliases": [
+          "ly cà phê sữa",
+          "cà phê",
+          "ly cà phê"
+        ],
+        "price": 25000
+      },
+      {
+        "name": "bạc xỉu",
+        "aliases": [
+          "ly bạc xỉu"
+        ],
+        "price": 25000
+      },
+      {
+        "name": "trà đá",
+        "aliases": [
+          "ly trà đá"
+        ],
+        "price": 5000
+      },
+      {
+        "name": "bánh mì",
+        "aliases": [
+          "ổ bánh mì"
+        ],
+        "price": 15000
+      },
+      {
+        "name": "cơm gà",
+        "aliases": [
+          "phần cơm gà",
+          "hộp cơm gà"
+        ],
+        "price": 55000
+      },
+      {
+        "name": "cơm sườn",
+        "aliases": [
+          "phần cơm sườn",
+          "hộp cơm sườn"
+        ],
+        "price": 50000
+      }
+    ]
+  },
+  "dich_vu": {
+    "enabled": true,
+    "title": "Khách còn thiếu tiền dịch vụ",
+    "debtor_noun": "khách còn thiếu",
+    "intro": "Làm xong dịch vụ mà khách chưa đưa đủ tiền thì ghi phần còn thiếu. Khách xác nhận trong ví, lần sau quét QR trả luôn. Không tính lãi; tiền cọc gói trả trước vẫn nằm ở mục Tiền cọc.",
+    "link_hint": "Đưa mã 6 số ở quầy lễ tân, khách nhập trong ví khi thanh toán.",
+    "llm_context": "tiệm dịch vụ (tóc, spa, sửa xe, giặt ủi): khách làm dịch vụ xong còn thiếu tiền",
+    "default_due": 7,
+    "samples": [
+      "Chị Lan còn thiếu hai trăm nghìn tiền gội sấy với nhuộm tóc",
+      "Anh Hùng còn thiếu một trăm hai mươi nghìn tiền thay nhớt với vá vỏ",
+      "Cô Bảy còn thiếu tám mươi nghìn tiền giặt hai bộ chăn",
+      "Chị Lan trả hai trăm nghìn"
+    ],
+    "price_book": [
+      {
+        "name": "gội sấy",
+        "aliases": [
+          "gội đầu",
+          "gội"
+        ],
+        "price": 50000
+      },
+      {
+        "name": "nhuộm tóc",
+        "aliases": [
+          "nhuộm"
+        ],
+        "price": 350000
+      },
+      {
+        "name": "thay nhớt",
+        "aliases": [
+          "nhớt"
+        ],
+        "price": 120000
+      },
+      {
+        "name": "vá vỏ",
+        "aliases": [
+          "vá xe",
+          "vá ruột"
+        ],
+        "price": 30000
+      },
+      {
+        "name": "giặt chăn",
+        "aliases": [
+          "bộ chăn",
+          "chăn"
+        ],
+        "price": 60000
+      }
+    ],
+    "price_mode": "max"
+  },
+  "online_cod": {
+    "enabled": true,
+    "title": "CTV / đại lý lấy hàng trả sau",
+    "debtor_noun": "CTV / đại lý",
+    "intro": "Cộng tác viên, đại lý con lấy hàng bán trước, trả tiền sau. CTV xác nhận số hàng đã lấy trong ví; khi chuyển tiền qua QR, sổ tự gạch. Tiền COD của sàn vẫn nằm ở mục COD.",
+    "link_hint": "Gửi mã 6 số cho CTV qua tin nhắn, CTV nhập trong ví MoMo.",
+    "llm_context": "shop bán online: cộng tác viên hoặc đại lý con lấy hàng bán trước, trả tiền sau",
+    "default_due": 15,
+    "samples": [
+      "Chị Ngọc lấy mười hộp kem chống nắng, một triệu hai",
+      "Anh Phát lấy năm áo thun với ba quần jean, chín trăm nghìn",
+      "Chị Ngọc lấy thêm hai mươi hộp son, một triệu sáu",
+      "Chị Ngọc chuyển một triệu"
+    ],
+    "price_book": [
+      {
+        "name": "kem chống nắng",
+        "aliases": [
+          "hộp kem chống nắng",
+          "kem"
+        ],
+        "price": 120000
+      },
+      {
+        "name": "son",
+        "aliases": [
+          "hộp son",
+          "thỏi son",
+          "cây son"
+        ],
+        "price": 80000
+      },
+      {
+        "name": "áo thun",
+        "aliases": [
+          "áo"
+        ],
+        "price": 90000
+      },
+      {
+        "name": "quần jean",
+        "aliases": [
+          "quần"
+        ],
+        "price": 150000
+      }
+    ]
+  }
+}

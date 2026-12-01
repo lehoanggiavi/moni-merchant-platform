@@ -1,6 +1,7 @@
 {
   "an_uong": {
     "code": "an_uong",
+    "two_way_debt_label": "Khách ghi sổ",
     "label": "Quán Cà phê / Ăn uống (F&B)",
     "short_label": "F&B / Cà phê",
     "badge_color": "#a50064",
@@ -8,7 +9,8 @@
       "customer_debt_book": false,
       "staff_pos_enabled": true,
       "deposit_escrow": false,
-      "cod_pending_bucket": false
+      "cod_pending_bucket": false,
+      "two_way_debt": true
     },
     "payable_groups": [
       { "code": "nguyen_lieu", "label": "Nguyên liệu", "icon": "☕" },
@@ -21,6 +23,7 @@
   },
   "ban_le": {
     "code": "ban_le",
+    "two_way_debt_label": "Khách xác nhận",
     "label": "Tạp hóa / Bán lẻ / Đại lý",
     "short_label": "Tạp hóa / Bán lẻ",
     "badge_color": "#059669",
@@ -28,7 +31,8 @@
       "customer_debt_book": true,
       "staff_pos_enabled": false,
       "deposit_escrow": false,
-      "cod_pending_bucket": false
+      "cod_pending_bucket": false,
+      "two_way_debt": true
     },
     "payable_groups": [
       { "code": "moi_si", "label": "Mối bỏ sỉ", "icon": "📦" },
@@ -40,6 +44,7 @@
   },
   "dich_vu": {
     "code": "dich_vu",
+    "two_way_debt_label": "Khách còn thiếu",
     "label": "Dịch vụ (Tiệm tóc, Spa, Sửa xe, Giặt ủi)",
     "short_label": "Dịch vụ",
     "badge_color": "#2563eb",
@@ -47,7 +52,8 @@
       "customer_debt_book": false,
       "staff_pos_enabled": true,
       "deposit_escrow": true,
-      "cod_pending_bucket": false
+      "cod_pending_bucket": false,
+      "two_way_debt": true
     },
     "payable_groups": [
       { "code": "luong_tho", "label": "Lương & Hoa hồng thợ", "icon": "💇" },
@@ -59,6 +65,7 @@
   },
   "online_cod": {
     "code": "online_cod",
+    "two_way_debt_label": "CTV lấy hàng",
     "label": "Bán Online / Giao hàng thu hộ (COD)",
     "short_label": "Online / COD",
     "badge_color": "#d97706",
@@ -66,7 +73,8 @@
       "customer_debt_book": false,
       "staff_pos_enabled": false,
       "deposit_escrow": false,
-      "cod_pending_bucket": true
+      "cod_pending_bucket": true,
+      "two_way_debt": true
     },
     "payable_groups": [
       { "code": "nhap_hang", "label": "Nhập hàng xưởng", "icon": "📦" },

@@ -471,7 +471,10 @@ function renderIndustrySpecialCards(cfo) {
 function renderPayablesAndDebtsSection(cfo) {
   const feats = cfo.profile.features;
   const groups = cfo.payables_by_group || [];
-  const activeTab = feats.customer_debt_book ? appState.cfoDebtTab : "payables";
+  // Sổ Nợ hai phía mở cho cả 4 ngành (features.two_way_debt); sổ một phía 'receivables' chỉ có ở bán lẻ.
+  const allowedTabs = ["payables", ...(feats.customer_debt_book ? ["receivables"] : []), ...(feats.two_way_debt ? ["twoway"] : [])];
+  const activeTab = allowedTabs.includes(appState.cfoDebtTab) ? appState.cfoDebtTab : "payables";
+  const twoWayLabel = cfo.profile.two_way_debt_label || "Khách xác nhận";
 
   const twoWaySummary = feats.customer_debt_book && cfo.two_way_debt_summary
     ? `<div class="callout callout-blue" style="margin-bottom:10px">
@@ -479,28 +482,27 @@ function renderPayablesAndDebtsSection(cfo) {
        </div>`
     : "";
 
-  const twoWayTabs = feats.customer_debt_book
+  const twoWayTabs = allowedTabs.length > 1
     ? `
       <div class="seg-tabs" style="margin-bottom:10px">
         <button class="seg-btn ${activeTab === "payables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='payables';renderOwnerPhone()">📤 Phải trả NCC</button>
-        <button class="seg-btn ${activeTab === "receivables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='receivables';renderOwnerPhone()">📥 Khách mua chịu (${fmtShort(cfo.total_customer_receivables)})</button>
-        <button class="seg-btn ${activeTab === "twoway" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='twoway';renderOwnerPhone()">🤝 Khách xác nhận</button>
+        ${feats.customer_debt_book ? `<button class="seg-btn ${activeTab === "receivables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='receivables';renderOwnerPhone()">📥 Khách mua chịu (${fmtShort(cfo.total_customer_receivables)})</button>` : ""}
+        ${feats.two_way_debt ? `<button class="seg-btn ${activeTab === "twoway" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='twoway';renderOwnerPhone()">🤝 ${esc(twoWayLabel)}</button>` : ""}
       </div>
     `
     : "";
 
   if (activeTab === "twoway") {
     // Sổ Nợ hai phía: khách xác nhận khoản nợ trong ví của họ, nợ tự gạch khi khách quét QR.
-    // Component nằm ở sono-views.js; được gắn sau khi render (mountSonoIfNeeded).
+    // Component nằm ở sono-views.js; được gắn sau khi render (mountSonoIfNeeded). Câu chữ theo ngành do backend trả.
     return `
       <div class="card">
         <div class="row-between" style="margin-bottom:8px">
-          <h3 class="card-h">📒 Công nợ 2 chiều (Tạp hóa)</h3>
-          <a class="btn-outline-sm" href="/sono" target="_blank" rel="noopener" style="text-decoration:none">Xem hai phía ↗</a>
+          <h3 class="card-h">📒 Công nợ 2 chiều (${esc(cfo.profile.short_label)})</h3>
+          ${cfo.profile.code === "ban_le" ? `<a class="btn-outline-sm" href="/sono" target="_blank" rel="noopener" style="text-decoration:none">Xem hai phía ↗</a>` : ""}
         </div>
         ${twoWaySummary}
         ${twoWayTabs}
-        <div class="muted-sm" style="margin-bottom:8px">Khách xác nhận khoản nợ trong ví MoMo của họ. Nợ tự gạch khi khách quét QR mua hàng và chọn trả luôn nợ cũ.</div>
         <div id="sonoMount"></div>
       </div>
     `;

@@ -31,7 +31,8 @@ ACTION_PATTERNS: List[Tuple[str, List[str]]] = [
     ("ghi_no", [r"\blay\b", r"\bmua\b", r"\bghi\b", r"\bthieu\b", r"\bchiu\b", r"\bno\b"]),
 ]
 # Động từ ngăn cách tên người với phần còn lại.
-VERB_WORDS = {"lay", "mua", "tra", "dua", "gui", "thieu", "chuyen", "con", "no", "thanh"}
+VERB_WORDS = {"lay", "mua", "tra", "dua", "gui", "thieu", "chuyen", "con", "no", "thanh",
+              "ghi"}  # ghi: quán ăn "Chị Mai ghi hai ly...". Không thêm "làm": bỏ dấu thành "lam" = số 5
 LEAD_PHRASES = [["ghi", "no", "cho"], ["ghi", "so", "cho"], ["ghi", "cho"], ["ghi", "no"], ["xoa", "no", "cho"],
                 ["xoa", "no"], ["xoa", "so", "cho"], ["cho"]]
 TRAILING_FILLERS = {"da", "vua", "moi", "nay", "hom", "nua", "cung", "de"}
