@@ -19,6 +19,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
+from backend.models.accounts import TaxOpeningRevenue
 from backend.models.entities import CodBatch, LedgerEntry, Merchant, SupplierInvoice, TaxFiling
 
 # Nguồn doanh thu (flow_type="sales_rev") -> nhãn hiển thị. cod_settlement không dùng: thay bằng doanh thu gộp từ cod_batches.
@@ -29,6 +30,7 @@ REVENUE_SOURCES: Dict[str, str] = {
     "debt_collection": "Thu nợ bán chịu (tính lúc tiền về)",
     "service_completed": "Dịch vụ hoàn tất (chuyển từ tiền cọc)",
     "cod_gross": "Đơn COD đã đối soát (doanh thu gộp trước phí sàn)",
+    "opening": "Tự khai: doanh thu trước khi dùng Moni (sổ giấy)",
     "other_sales": "Doanh thu khác",
 }
 NON_REVENUE_REFUND_CATEGORIES = {"deposit_refund"}  # hoàn cọc: tiền cọc chưa từng là doanh thu nên không trừ
@@ -124,6 +126,18 @@ def revenue_lines(db: Session, merchant: Merchant, year: int) -> Dict[str, Any]:
                              "channel": "cod", "category": "cod_batch",
                              "note": f"{b.platform_name}: {b.order_count} đơn, phí sàn {float(b.fee_amount):,.0f}đ"})
         by_month[int(b.settled_date[5:7]) - 1] += float(b.gross_amount)
+    opening = (db.query(TaxOpeningRevenue)
+               .filter(TaxOpeningRevenue.merchant_id == merchant.id, TaxOpeningRevenue.year == year)
+               .order_by(TaxOpeningRevenue.month).all())
+    for o in opening:
+        if float(o.amount) <= 0:
+            continue
+        s = by_source.setdefault("opening", {"code": "opening", "label": REVENUE_SOURCES["opening"], "amount": 0.0,
+                                             "entries": [], "self_declared": True})
+        s["amount"] += float(o.amount)
+        s["entries"].append({"id": f"open-{o.id}", "date": f"{year}-{o.month:02d}-01", "amount": float(o.amount),
+                             "channel": "tu_khai", "category": "opening", "note": f"Tháng {o.month}: {o.note or 'tự khai'}"})
+        by_month[o.month - 1] += float(o.amount)
     gross = sum(s["amount"] for s in by_source.values())
     refund_total = sum(r["amount"] for r in refunds)
     return {
@@ -132,30 +146,49 @@ def revenue_lines(db: Session, merchant: Merchant, year: int) -> Dict[str, Any]:
         "sources": sorted(by_source.values(), key=lambda s: -s["amount"]),
         "refund_entries": refunds,
         "excluded": sorted(excluded.values(), key=lambda s: -s["amount"]),
+        "opening_months": [o.month for o in opening if float(o.amount) > 0],
     }
 
 
-def _all_revenue_dates(lines: Dict[str, Any]) -> List[Tuple[str, float]]:
-    out = [(e["date"], e["amount"]) for s in lines["sources"] for e in s["entries"]]
+def _app_revenue_points(lines: Dict[str, Any]) -> List[Tuple[str, float]]:
+    """Giao dịch thật trong app (không gồm doanh thu tự khai)."""
+    out = [(e["date"], e["amount"]) for s in lines["sources"] if s["code"] != "opening" for e in s["entries"]]
     out += [(r["date"], -r["amount"]) for r in lines["refund_entries"]]
     return out
 
 
-def projection(lines: Dict[str, Any], today: date, fallback_daily: float) -> Dict[str, Any]:
-    """Nhịp doanh thu theo NGÀY LỊCH trong tối đa 90 ngày gần nhất, nhân 365.
-    (Chia theo ngày lịch chứ không theo số ngày có bán, để không thổi phồng khi dữ liệu thưa.)"""
-    pts = [(date.fromisoformat(d), a) for d, a in _all_revenue_dates(lines) if d <= today.isoformat()]
+def projection(lines: Dict[str, Any], today: date, year: int) -> Dict[str, Any]:
+    """Dự báo doanh thu cả năm.
+
+    - Nhịp: doanh thu trong app theo NGÀY LỊCH trong tối đa 90 ngày gần nhất (tính cả ngày không bán).
+    - Nếu chủ quán đã tự khai đủ các tháng trước khi dùng app: cả năm = đã có từ đầu năm + nhịp × số ngày còn lại.
+    - Chưa khai: cả năm = nhịp × 365 (giả định cả năm bán như hiện tại) và nhắc khai các tháng trước.
+    - Không có giao dịch nào: không đoán (level no_data). Không dùng số mặc định."""
+    pts = [(date.fromisoformat(d), a) for d, a in _app_revenue_points(lines) if d <= today.isoformat()]
     if not pts:
-        daily = float(fallback_daily or 0.0)
-        return {"method": "fallback_avg_daily_revenue", "window_days": 0, "data_since": None,
-                "daily_run_rate": round(daily), "annual_estimate": round(daily * 365)}
+        if lines["opening_months"]:
+            # Chỉ có doanh thu tự khai: các tháng còn lại tính bằng trung bình tháng đã khai.
+            avg = lines["net"] / len(lines["opening_months"])
+            remaining = 12 - max(lines["opening_months"])
+            return {"method": "opening_monthly_avg", "window_days": 0, "data_since": None, "daily_run_rate": 0,
+                    "monthly_avg": round(avg), "annual_estimate": round(lines["net"] + avg * remaining),
+                    "missing_months": [m for m in range(1, max(lines["opening_months"])) if m not in lines["opening_months"]]}
+        return {"method": "no_data", "window_days": 0, "data_since": None, "daily_run_rate": 0,
+                "annual_estimate": 0, "missing_months": []}
     first = min(d for d, _ in pts)
     start = max(first, today - timedelta(days=89))
     window = (today - start).days + 1
-    total = sum(a for d, a in pts if d >= start)
-    daily = total / window
-    return {"method": "calendar_run_rate_90d", "window_days": window, "data_since": first.isoformat(),
-            "daily_run_rate": round(daily), "annual_estimate": round(daily * 365)}
+    daily = sum(a for d, a in pts if d >= start) / window
+    # Các tháng trước khi có dữ liệu trong app mà chủ quán chưa tự khai
+    first_app_month = first.month if first.year == year else 1
+    missing = [m for m in range(1, first_app_month) if m not in lines["opening_months"]]
+    if first.year == year and not missing:
+        remaining = (date(year, 12, 31) - today).days if today.year == year else 0
+        annual, method = lines["net"] + daily * max(0, remaining), "ytd_plus_run_rate"
+    else:
+        annual, method = daily * 365, "calendar_run_rate_90d"
+    return {"method": method, "window_days": window, "data_since": first.isoformat(), "daily_run_rate": round(daily),
+            "annual_estimate": round(annual), "missing_months": missing}
 
 
 def _vnd(v: float) -> str:
@@ -203,11 +236,13 @@ def summary(db: Session, merchant: Merchant, year: Optional[int] = None) -> Dict
     year = year or today.year
     rates = _rates(cfg, merchant.industry)
     lines = revenue_lines(db, merchant, year)
-    proj = projection(lines, today, float(getattr(merchant, "avg_daily_revenue", 0.0) or 0.0))
+    proj = projection(lines, today, year)
     threshold = float(cfg["threshold"])
     income_threshold = float(cfg.get("income_method_threshold", 3_000_000_000))
     annual = proj["annual_estimate"]
-    if annual > income_threshold:
+    if proj["method"] == "no_data":
+        level = "no_data"
+    elif annual > income_threshold:
         level = "income_method"
     elif annual > threshold:
         level = "above_threshold"
@@ -225,6 +260,7 @@ def summary(db: Session, merchant: Merchant, year: Optional[int] = None) -> Dict
                        "level": level},
         "tax_estimate": {"on_recorded": estimate_tax(lines["net"], cfg, rates),
                          "on_projection": estimate_tax(annual, cfg, rates)},
+        "quarters": [{"quarter": q, "revenue": round(sum(lines["by_month"][3 * q - 3:3 * q]))} for q in (1, 2, 3, 4)],
         "cash_expense_alerts": cash_expense_alerts(db, merchant.id, year,
                                                    float(cfg.get("cash_expense_limit", 5_000_000))),
         "legal": cfg.get("legal_refs", DEFAULT_LEGAL),
@@ -287,3 +323,42 @@ def filing_out(f: TaxFiling) -> Dict[str, Any]:
 def list_filings(db: Session, merchant_id: str) -> List[Dict[str, Any]]:
     rows = db.query(TaxFiling).filter(TaxFiling.merchant_id == merchant_id).order_by(TaxFiling.id.desc()).all()
     return [filing_out(f) for f in rows]
+
+
+def set_opening_revenue(db: Session, merchant: Merchant, year: int, months: Dict[int, float],
+                        note: str = "") -> Dict[str, Any]:
+    """Chủ quán tự khai doanh thu các tháng TRƯỚC khi dùng Moni. Tháng đã có giao dịch trong app thì không khai được
+    (tránh tính hai lần). Số 0 = xóa dòng tự khai của tháng đó."""
+    today = get_settings().today
+    if year > today.year:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Chưa đến năm này.")
+    lines = revenue_lines(db, merchant, year)
+    app_months = {int(d[5:7]) for d, _ in _app_revenue_points(lines)}
+    first_app_month = min(app_months) if app_months else 13
+    for m, amount in months.items():
+        if not 1 <= m <= 12:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Tháng từ 1 đến 12.")
+        if m >= first_app_month:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                f"Tháng {m} đã có giao dịch trong Moni; chỉ tự khai các tháng trước tháng {first_app_month}.")
+        if year == today.year and m > today.month:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Tháng {m} chưa đến.")
+        if amount < 0 or amount > 50_000_000_000:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Số tiền không hợp lệ.")
+    now = get_settings().today.isoformat()
+    for m, amount in months.items():
+        row = (db.query(TaxOpeningRevenue)
+               .filter(TaxOpeningRevenue.merchant_id == merchant.id, TaxOpeningRevenue.year == year,
+                       TaxOpeningRevenue.month == m).first())
+        if amount == 0:
+            if row is not None:
+                db.delete(row)
+            continue
+        if row is None:
+            row = TaxOpeningRevenue(merchant_id=merchant.id, year=year, month=m, amount=float(amount),
+                                    note=note[:200], updated_at=now)
+            db.add(row)
+        else:
+            row.amount, row.note, row.updated_at = float(amount), note[:200], now
+    db.commit()
+    return summary(db, merchant, year)

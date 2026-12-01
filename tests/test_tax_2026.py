@@ -127,7 +127,8 @@ class TaxBookTests(unittest.TestCase):
         self.assertFalse(est["method"]["verified"])
         s = self.summary(self.token("owner@moc.vn"))
         p = s["projection"]
-        self.assertEqual(p["method"], "calendar_run_rate_90d")
+        self.assertEqual(p["method"], "calendar_run_rate_90d")  # chưa tự khai các tháng trước
+        self.assertEqual(p["missing_months"], list(range(1, 11)))
         self.assertAlmostEqual(p["annual_estimate"], p["daily_run_rate"] * 365, delta=365)
         self.assertEqual(s["industry"]["code"], "an_uong")
 
@@ -157,6 +158,48 @@ class TaxBookTests(unittest.TestCase):
             self.assertTrue(any("Đối chiếu Sổ Thuế" in f for f in facts))
         finally:
             db.close()
+
+    def test_06_new_shop_no_data_then_declares_opening_revenue(self):
+        r = self.client.post("/api/v1/auth/register", json={"email": "moi.thue@t.vn", "password": "Moni@2026",
+                                                            "full_name": "Chủ Mới", "merchant_name": "Quán Mới Thuế",
+                                                            "industry": "an_uong"})
+        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        s = self.summary(h)
+        self.assertEqual(s["projection"]["level"], "no_data")  # không đoán bằng số mặc định
+        self.assertEqual(s["projection"]["annual_estimate"], 0)
+        months = {m: 100_000_000 for m in range(1, 11)}  # 10 tháng x 100tr
+        r = self.client.put("/api/v1/tax/opening-revenue", headers=h, json={"year": s["year"], "months": months})
+        self.assertEqual(r.status_code, 200, r.text)
+        s2 = r.json()
+        self.assertEqual(s2["revenue"]["net"], 1_000_000_000)
+        # 10 tháng đã khai 1 tỷ + 2 tháng còn lại theo trung bình 100tr = 1,2 tỷ: vượt ngưỡng
+        self.assertEqual(s2["projection"]["method"], "opening_monthly_avg")
+        self.assertEqual(s2["projection"]["annual_estimate"], 1_200_000_000)
+        self.assertEqual(s2["projection"]["level"], "above_threshold")
+        self.assertTrue(s2["tax_estimate"]["on_projection"]["applies"])
+        self.assertTrue(any(x["code"] == "opening" and x.get("self_declared") for x in s2["revenue"]["sources"]))
+        self.assertEqual(s2["quarters"][0]["revenue"], 300_000_000)
+
+    def test_07_opening_revenue_moves_projection_not_cashflow(self):
+        h = self.token("owner@moc.vn")
+        dash_before = self.client.get("/api/v1/cfo/dashboard", headers=h).json()
+        before = self.summary(h)
+        year = before["year"]
+        # Tháng đã có giao dịch trong app thì không tự khai được (tránh tính hai lần)
+        bad = self.client.put("/api/v1/tax/opening-revenue", headers=h, json={"year": year, "months": {"11": 5_000_000}})
+        self.assertEqual(bad.status_code, 422)
+        r = self.client.put("/api/v1/tax/opening-revenue", headers=h,
+                            json={"year": year, "months": {str(m): 60_000_000 for m in range(1, 11)}})
+        self.assertEqual(r.status_code, 200, r.text)
+        p = r.json()["projection"]
+        self.assertEqual(p["method"], "ytd_plus_run_rate")
+        self.assertEqual(p["missing_months"], [])
+        self.assertEqual(r.json()["revenue"]["net"], before["revenue"]["net"] + 600_000_000)
+        dash_after = self.client.get("/api/v1/cfo/dashboard", headers=h).json()
+        self.assertEqual(dash_after["forecast"], dash_before["forecast"])  # dòng tiền CFO không đổi
+        # dọn: xóa tự khai để không ảnh hưởng test khác
+        self.client.put("/api/v1/tax/opening-revenue", headers=h, json={"year": year, "months": {str(m): 0 for m in range(1, 11)}})
+        self.assertEqual(self.summary(h)["revenue"]["net"], before["revenue"]["net"])
 
 
 if __name__ == "__main__":

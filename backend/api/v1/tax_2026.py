@@ -1,7 +1,7 @@
 """Sổ Thuế 2026: bóc tách doanh thu tính thuế từ sổ quỹ, so với ngưỡng 1 tỷ, lập nháp số liệu kỳ kê khai."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Dict, Optional
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -39,6 +39,18 @@ def get_tax_summary(year: Optional[int] = Query(default=None, ge=2020, le=2100),
                     db: Session = Depends(get_db)):
     """Doanh thu tính thuế từ đầu năm (kèm từng bút gốc), dự báo cả năm, thuế ước tính, cảnh báo chi tiền mặt."""
     return tax_service.summary(db, get_owner_merchant(db, user), year)
+
+
+class OpeningIn(BaseModel):
+    year: int = Field(ge=2020, le=2100)
+    months: Dict[int, float] = Field(description="{tháng: doanh thu}; 0 để xóa")
+    note: str = Field(default="", max_length=200)
+
+
+@router.put("/opening-revenue")
+def put_opening_revenue(body: OpeningIn, user=Depends(owner_only), db: Session = Depends(get_db)):
+    """Tự khai doanh thu các tháng trước khi dùng Moni (sổ giấy), để dự báo cả năm và ngưỡng 1 tỷ đúng hơn."""
+    return tax_service.set_opening_revenue(db, get_owner_merchant(db, user), body.year, body.months, body.note)
 
 
 @router.get("/filings")

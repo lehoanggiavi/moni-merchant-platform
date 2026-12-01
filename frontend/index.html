@@ -31,7 +31,7 @@
           <div class="card">
             <div class="seg-tabs">
               <button id="tabBtnLogin" class="seg-btn active" type="button" onclick="toggleAuthMode('login')">Đăng nhập</button>
-              <button id="tabBtnReg" class="seg-btn" type="button" onclick="toggleAuthMode('register')">Mở quán mới</button>
+              <button id="tabBtnReg" class="seg-btn" type="button" onclick="toggleAuthMode('register')">Tạo tài khoản</button>
             </div>
 
             <form id="loginForm" onsubmit="handleLogin(event)">
@@ -47,23 +47,41 @@
             </form>
 
             <form id="registerForm" class="hidden" onsubmit="handleRegister(event)">
-              <div class="field"><label>Họ tên chủ quán</label><input id="regName" class="input" required placeholder="VD: Trần Minh Tâm" /></div>
-              <div class="field"><label>Tên cửa hàng</label><input id="regShop" class="input" required placeholder="VD: Tiệm Bánh Bơ Sữa" /></div>
-              <div class="row-2">
-                <div class="field">
-                  <label>Nhóm ngành</label>
-                  <select id="regIndustry" class="input">
-                    <option value="an_uong">☕ F&amp;B / Cà phê</option>
-                    <option value="ban_le">🏪 Tạp hóa / Bán lẻ</option>
-                    <option value="dich_vu">💇 Dịch vụ / Spa</option>
-                    <option value="online_cod">📦 Bán Online / COD</option>
-                  </select>
+              <div class="field">
+                <label>Bạn dùng Moni với vai trò</label>
+                <div class="role-pick" role="radiogroup" aria-label="Chọn vai trò">
+                  <label class="pick-card"><input type="radio" name="regRole" value="owner" checked onchange="updateRegisterRole()" /><span class="pick-ico">🏪</span><span><b>Chủ quán</b><small>Mở sổ cho hộ kinh doanh</small></span></label>
+                  <label class="pick-card"><input type="radio" name="regRole" value="staff" onchange="updateRegisterRole()" /><span class="pick-ico">🧑‍🍳</span><span><b>Nhân viên</b><small>Vào quán bằng mã mời</small></span></label>
+                  <label class="pick-card"><input type="radio" name="regRole" value="consumer" onchange="updateRegisterRole()" /><span class="pick-ico">🛍️</span><span><b>Khách hàng</b><small>Quét QR, xác nhận sổ nợ</small></span></label>
                 </div>
-                <div class="field"><label>Thành phố</label><input id="regCity" class="input" value="TP.HCM" /></div>
               </div>
-              <div class="field"><label>Email</label><input id="regEmail" type="email" class="input" required placeholder="shop@example.com" /></div>
-              <div class="field"><label>Mật khẩu (&ge; 6 ký tự)</label><input id="regPassword" type="password" class="input" minlength="6" required /></div>
-              <button class="btn-momo btn-full" type="submit">Đăng ký &amp; Bắt đầu</button>
+
+              <div id="regOwnerFields">
+                <div class="field">
+                  <label>Mô hình kinh doanh</label>
+                  <div class="industry-pick" role="radiogroup" aria-label="Chọn mô hình kinh doanh">
+                    <label class="pick-card"><input type="radio" name="regIndustry" value="ban_le" checked /><span class="pick-ico">🏪</span><span><b>Tạp hóa / Bán lẻ</b><small>Phải trả mối sỉ · khách mua chịu xác nhận trong ví</small></span></label>
+                    <label class="pick-card"><input type="radio" name="regIndustry" value="an_uong" /><span class="pick-ico">☕</span><span><b>F&amp;B / Cà phê</b><small>Thu ngân theo ca · khách quen ghi sổ cuối tháng</small></span></label>
+                    <label class="pick-card"><input type="radio" name="regIndustry" value="dich_vu" /><span class="pick-ico">💇</span><span><b>Dịch vụ / Spa</b><small>Giữ riêng tiền cọc · khách còn thiếu tiền dịch vụ</small></span></label>
+                    <label class="pick-card"><input type="radio" name="regIndustry" value="online_cod" /><span class="pick-ico">📦</span><span><b>Bán online / COD</b><small>Tiền COD chờ sàn trả · CTV lấy hàng trả sau</small></span></label>
+                  </div>
+                  <div class="muted-sm">Sổ công nợ, nhóm chi phí và tỷ lệ thuế ước tính đổi theo mô hình bạn chọn.</div>
+                </div>
+                <div class="row-2">
+                  <div class="field"><label for="regShop">Tên cửa hàng</label><input id="regShop" class="input" placeholder="VD: Tiệm Bánh Bơ Sữa" /></div>
+                  <div class="field"><label for="regCity">Thành phố</label><input id="regCity" class="input" value="TP.HCM" /></div>
+                </div>
+              </div>
+
+              <div id="regStaffFields" class="hidden">
+                <div class="field"><label for="regInvite">Mã mời của chủ quán</label><input id="regInvite" class="input" maxlength="12" autocomplete="off" placeholder="8 ký tự, chủ quán tạo trong app" style="text-transform:uppercase" /></div>
+              </div>
+
+              <div class="field"><label for="regName" id="regNameLabel">Họ tên chủ quán</label><input id="regName" class="input" required placeholder="VD: Trần Minh Tâm" /></div>
+              <div class="field"><label for="regEmail">Email</label><input id="regEmail" type="email" class="input" required placeholder="ban@example.com" /></div>
+              <div class="field"><label for="regPassword">Mật khẩu (&ge; 6 ký tự)</label><input id="regPassword" type="password" class="input" minlength="6" required /></div>
+              <div id="regConsumerNote" class="muted-sm hidden">Ví khách hàng là ví giả lập cho bản demo, có sẵn số dư để thử quét QR.</div>
+              <button id="regSubmit" class="btn-momo btn-full" type="submit">Mở quán &amp; Bắt đầu</button>
             </form>
 
             <div id="authFeedback" class="feedback hidden"></div>
@@ -71,14 +89,19 @@
 
           <div class="quick-switch-card">
             <div class="row-between" style="margin-bottom:8px">
-              <div class="quick-label" style="margin-bottom:0">🏪 4 Nhóm Hộ Kinh Doanh (Nhân viên nằm trong F&amp;B &amp; Dịch vụ)</div>
+              <div class="quick-label" style="margin-bottom:0">🏪 Chủ quán · 4 mô hình kinh doanh</div>
               <button id="loginResetBtn" class="btn-outline-sm" type="button" onclick="resetDemoDataAction()" title="Khôi phục số dư & hóa đơn ban đầu cho 4 quán mẫu">↺ Reset mẫu</button>
             </div>
             <div class="quick-chips" style="margin-bottom:10px">
-              <button class="qchip" type="button" onclick="quickLogin('owner@moc.vn','Moni@2026')">☕ F&amp;B (Mộc)</button>
               <button class="qchip" type="button" onclick="quickLogin('taphoa@giahung.vn','Moni@2026')">🏪 Tạp hóa (Gia Hưng)</button>
+              <button class="qchip" type="button" onclick="quickLogin('owner@moc.vn','Moni@2026')">☕ F&amp;B (Mộc)</button>
               <button class="qchip" type="button" onclick="quickLogin('spa@anyen.vn','Moni@2026')">💇 Dịch vụ (An Yên)</button>
               <button class="qchip" type="button" onclick="quickLogin('online@linhcod.vn','Moni@2026')">📦 Online COD (Linh)</button>
+            </div>
+            <div class="quick-label">🧑‍🍳 Nhân viên quầy</div>
+            <div class="quick-chips" style="margin-bottom:10px">
+              <button class="qchip" type="button" onclick="quickLogin('staff@moc.vn','Moni@2026')">🧑‍🍳 Thu ngân Mộc</button>
+              <button class="qchip" type="button" onclick="quickLogin('staff@anyen.vn','Moni@2026')">🧑‍🍳 Lễ tân An Yên</button>
             </div>
             <div class="quick-label">🙋 Khách hàng MoMo</div>
             <div class="quick-chips">

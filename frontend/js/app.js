@@ -142,24 +142,74 @@ async function performLogin(email, password) {
   await enterAuthenticatedShell();
 }
 
+// Đăng ký theo vai: vai do endpoint quyết (server), client chỉ chọn form.
+function updateRegisterRole() {
+  const role = document.querySelector('input[name="regRole"]:checked')?.value || "owner";
+  document.getElementById("regOwnerFields").classList.toggle("hidden", role !== "owner");
+  document.getElementById("regStaffFields").classList.toggle("hidden", role !== "staff");
+  document.getElementById("regConsumerNote").classList.toggle("hidden", role !== "consumer");
+  document.getElementById("regShop").required = role === "owner";
+  document.getElementById("regInvite").required = role === "staff";
+  document.getElementById("regNameLabel").textContent = role === "owner" ? "Họ tên chủ quán" : "Họ tên của bạn";
+  document.getElementById("regSubmit").textContent =
+    role === "owner" ? "Mở quán & Bắt đầu" : role === "staff" ? "Vào quán bằng mã mời" : "Tạo ví khách hàng";
+  document.getElementById("authFeedback").classList.add("hidden");
+}
+
 async function handleRegister(evt) {
   evt.preventDefault();
-  const payload = {
+  const role = document.querySelector('input[name="regRole"]:checked')?.value || "owner";
+  const person = {
     full_name: document.getElementById("regName").value,
-    merchant_name: document.getElementById("regShop").value,
-    industry: document.getElementById("regIndustry").value,
-    city: document.getElementById("regCity").value,
     email: document.getElementById("regEmail").value,
     password: document.getElementById("regPassword").value,
   };
-  const { ok, data } = await apiRequest("/api/v1/auth/register", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  if (!ok) return showAuthFeedback(data?.detail || "Đăng ký thất bại.");
+  let path = "/api/v1/auth/register";
+  let payload = person;
+  if (role === "owner") {
+    payload = {
+      ...person,
+      merchant_name: document.getElementById("regShop").value,
+      industry: document.querySelector('input[name="regIndustry"]:checked')?.value || "ban_le",
+      city: document.getElementById("regCity").value,
+    };
+  } else if (role === "staff") {
+    path = "/api/v1/auth/register-staff";
+    payload = { ...person, invite_code: document.getElementById("regInvite").value.trim().toUpperCase() };
+  } else {
+    path = "/api/v1/auth/register-consumer";
+  }
+  const { ok, data } = await apiRequest(path, { method: "POST", body: JSON.stringify(payload) });
+  if (!ok) {
+    const d = data?.detail;
+    return showAuthFeedback(Array.isArray(d) ? "Kiểm tra lại thông tin (email, mật khẩu ≥ 6 ký tự)." : d || "Đăng ký thất bại.");
+  }
   setToken(data.access_token);
   appState.user = data.user;
   await enterAuthenticatedShell();
+}
+
+function renderStaffInviteCard() {
+  const inv = appState.staffInvite;
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🧑‍🍳 Mời nhân viên</h3>
+        <button class="btn-outline-sm" type="button" onclick="createStaffInvite()">${inv ? "Tạo mã khác" : "Tạo mã mời"}</button>
+      </div>
+      ${
+        inv
+          ? `<div class="callout callout-blue" style="margin:0">Mã mời: <strong style="font-size:18px;letter-spacing:2px">${esc(inv.code)}</strong><br/>Nhân viên chọn <b>Tạo tài khoản → Nhân viên</b> và nhập mã này. Dùng một lần, hết hạn sau 24 giờ.</div>`
+          : `<div class="muted-sm">Nhân viên tự tạo tài khoản bằng mã mời: chỉ bán hàng và hoàn tiền theo quyền thu ngân, không thấy số dư hay sổ thuế.</div>`
+      }
+    </div>`;
+}
+
+async function createStaffInvite() {
+  const { ok, data } = await apiRequest("/api/v1/auth/staff-invites", { method: "POST" });
+  if (!ok) return showToast(data?.detail || "Chưa tạo được mã mời.");
+  appState.staffInvite = data;
+  renderOwnerPhone();
 }
 
 function logout() {
@@ -169,6 +219,7 @@ function logout() {
   appState.cfo = null;
   appState.consumerHome = null;
   appState.taxSummary = null; // Sổ Thuế của quán cũ không được hiện cho tài khoản sau
+  appState.staffInvite = null;
   appState.taxFilings = null;
   appState.safetyOverview = null;
   appState.mlAudit = null;
@@ -303,6 +354,70 @@ async function saveTaxFilingDraft(period) {
   renderOwnerPhone();
 }
 
+async function saveOpeningRevenue(evt) {
+  evt.preventDefault();
+  const t = appState.taxSummary;
+  const months = {};
+  document.querySelectorAll("[data-open-month]").forEach((el) => {
+    const v = Number(String(el.value).replace(/[^0-9]/g, "")) || 0;
+    months[el.dataset.openMonth] = v;
+  });
+  const { ok, data } = await apiRequest("/api/v1/tax/opening-revenue", {
+    method: "PUT",
+    body: JSON.stringify({ year: t.year, months, note: "sổ giấy" }),
+  });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa lưu được doanh thu tự khai.");
+  appState.taxSummary = data;
+  appState.taxOpeningOpen = false;
+  showToast("Đã lưu doanh thu tự khai. Dự báo cả năm được tính lại.");
+  renderOwnerPhone();
+}
+
+// Xuất sổ doanh thu ra CSV (mở bằng Excel): mỗi dòng là một bút gốc, có cột nguồn.
+function exportTaxCsv() {
+  const t = appState.taxSummary;
+  if (!t) return;
+  const rows = [["Ngày", "Nguồn", "Số tiền (đ)", "Ghi chú"]];
+  t.revenue.sources.forEach((src) => src.entries.forEach((e) => rows.push([e.date, src.label, Math.round(e.amount), e.note || ""])));
+  t.revenue.refund_entries.forEach((e) => rows.push([e.date, "Hoàn tiền cho khách", -Math.round(e.amount), e.note || ""]));
+  rows.sort((a, b) => (a[0] > b[0] ? 1 : a[0] < b[0] ? -1 : 0));
+  const csv = "\ufeff" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `so-doanh-thu-${t.year}-${t.merchant_id}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+function renderOpeningRevenueCard(t) {
+  const p = t.projection;
+  const asOfMonth = Number(t.as_of.slice(5, 7));
+  const firstAppMonth = p.data_since && p.data_since.startsWith(String(t.year)) ? Number(p.data_since.slice(5, 7)) : asOfMonth + 1;
+  const months = Array.from({ length: Math.max(0, firstAppMonth - 1) }, (_, i) => i + 1);
+  if (!months.length) return "";
+  const existing = {};
+  (t.revenue.sources.find((x) => x.code === "opening")?.entries || []).forEach((e) => (existing[Number(e.date.slice(5, 7))] = e.amount));
+  const missing = p.missing_months || [];
+  const open = appState.taxOpeningOpen || p.level === "no_data";
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">Doanh thu trước khi dùng Moni</h3>
+        ${missing.length ? `<span class="badge badge-warn">Thiếu ${missing.length} tháng</span>` : `<span class="badge badge-ok">Đủ từ tháng 1</span>`}
+      </div>
+      <div class="muted-sm" style="margin-bottom:6px">Ngưỡng 1 tỷ tính trên doanh thu cả năm. Các tháng trước khi dùng Moni (sổ giấy) do chủ quán tự khai, ghi rõ là <b>tự khai</b>, không vào sổ quỹ hay dòng tiền.</div>
+      ${
+        open
+          ? `<form onsubmit="saveOpeningRevenue(event)">
+              <div class="row-2">${months.map((m) => `<div class="field" style="margin-bottom:6px"><label for="om${m}">Tháng ${m}</label><input id="om${m}" class="input" inputmode="numeric" data-open-month="${m}" placeholder="0" value="${existing[m] ? Math.round(existing[m]) : ""}" /></div>`).join("")}</div>
+              <button class="btn-sm-momo" type="submit">Lưu doanh thu tự khai</button>
+            </form>`
+          : `<button class="btn-outline-sm" type="button" onclick="appState.taxOpeningOpen=true;renderOwnerPhone()">${Object.keys(existing).length ? "Sửa doanh thu tự khai" : "Khai doanh thu các tháng trước"}</button>`
+      }
+    </div>`;
+}
+
 function renderTaxEntries(entries) {
   return entries
     .slice()
@@ -324,6 +439,7 @@ function renderTaxTab() {
     near_threshold: ["callout-warn", "Sắp chạm ngưỡng (trên 80%)"],
     above_threshold: ["callout-danger", "Vượt ngưỡng: phải kê khai, nộp thuế"],
     income_method: ["callout-danger", "Vượt 3 tỷ: tính thuế theo thu nhập"],
+    no_data: ["callout-blue", "Chưa có dữ liệu để dự báo"],
   }[p.level] || ["callout-blue", ""];
   const barColor = p.level === "below_threshold" ? "var(--emerald)" : p.level === "near_threshold" ? "var(--amber)" : "var(--crimson)";
   const open = appState.taxOpenSource;
@@ -336,7 +452,7 @@ function renderTaxTab() {
     .map((s) => `
       <div class="list-item">
         <button type="button" class="row-between" style="width:100%;background:none;border:0;padding:0;cursor:pointer;text-align:left;font:inherit" onclick="toggleTaxSource('${esc(s.code)}')" aria-expanded="${open === s.code}">
-          <span style="font-size:13px">${esc(s.label)} <span class="muted-sm">· ${s.entries.length} bút ${open === s.code ? "▴" : "▾"}</span></span>
+          <span style="font-size:13px">${esc(s.label)}${s.self_declared ? ` <span class="badge badge-warn">tự khai</span>` : ""} <span class="muted-sm">· ${s.entries.length} ${s.self_declared ? "tháng" : "bút"} ${open === s.code ? "▴" : "▾"}</span></span>
           <strong>${fmtVnd(s.amount)}</strong>
         </button>
         ${open === s.code ? `<div style="margin-top:6px">${renderTaxEntries(s.entries)}</div>` : ""}
@@ -374,18 +490,30 @@ function renderTaxTab() {
         <div style="height:100%;width:${pct}%;background:${barColor}"></div>
       </div>
       <div class="row-between muted-sm"><span>${p.pct_of_threshold}% ngưỡng</span><span>${fmtShort(thr)}</span></div>
-      <div class="callout ${levelInfo[0]}" style="margin-top:8px"><strong>${levelInfo[1]}.</strong> ${esc(est.formula)}${est.applies ? ` Ước tính: GTGT ${fmtVnd(est.vat)}, TNCN ${fmtVnd(est.pit)}.` : ""}</div>
-      <div class="muted-sm">Cách dự báo: trung bình ${fmtVnd(p.daily_run_rate)}/ngày trong ${p.window_days} ngày gần nhất (tính cả ngày không bán), nhân 365.${p.data_since ? ` Dữ liệu trong app từ ${esc(p.data_since.split("-").reverse().join("/"))}.` : ""}</div>
+      <div class="callout ${levelInfo[0]}" style="margin-top:8px"><strong>${levelInfo[1]}.</strong> ${p.level === "no_data" ? "Quán chưa có giao dịch trong Moni. Bán hàng qua QR hoặc khai doanh thu các tháng trước ở bên dưới; Moni không đoán bằng số mặc định." : esc(est.formula) + (est.applies ? ` Ước tính: GTGT ${fmtVnd(est.vat)}, TNCN ${fmtVnd(est.pit)}.` : "")}</div>
+      <div class="muted-sm">${
+        p.method === "ytd_plus_run_rate"
+          ? `Cách dự báo: doanh thu từ đầu năm (gồm phần tự khai) + trung bình ${fmtVnd(p.daily_run_rate)}/ngày × số ngày còn lại trong năm.`
+          : p.method === "calendar_run_rate_90d"
+          ? `Cách dự báo: trung bình ${fmtVnd(p.daily_run_rate)}/ngày trong ${p.window_days} ngày gần nhất (tính cả ngày không bán), nhân 365. Khai doanh thu các tháng trước để dự báo sát hơn.`
+          : p.method === "opening_monthly_avg"
+          ? `Cách dự báo: chưa có giao dịch trong app; các tháng còn lại tính bằng trung bình ${fmtVnd(p.monthly_avg)}/tháng của doanh thu tự khai.`
+          : ""
+      }${p.data_since ? ` Dữ liệu trong app từ ${esc(p.data_since.split("-").reverse().join("/"))}.` : ""}</div>
     </div>
+
+    ${renderOpeningRevenueCard(t)}
 
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">Doanh thu tính thuế đã ghi nhận</h3>
+        <h3 class="card-h">Doanh thu tính thuế từ đầu năm</h3>
         <strong>${fmtVnd(rev.net)}</strong>
       </div>
       <div class="muted-sm" style="margin-bottom:6px">Bấm từng dòng để xem các bút gốc. Mỗi khoản chỉ tính một lần, lúc tiền về: bán chịu tính khi khách trả nợ, tiền cọc tính khi làm xong dịch vụ.</div>
       ${sourceRows || `<div class="muted-sm">Chưa có doanh thu trong năm.</div>`}
       ${refundRow}
+      <div class="kpi-3" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px">${t.quarters.map((q) => `<div class="formula-box" style="padding:8px"><div class="muted-sm" style="margin:0;font-size:10.5px">Quý ${q.quarter}</div><strong>${fmtShort(q.revenue)}</strong></div>`).join("")}</div>
+      ${rev.sources.length ? `<button class="btn-outline-sm" type="button" style="margin-top:8px" onclick="exportTaxCsv()">⬇ Xuất sổ doanh thu (CSV)</button>` : ""}
       ${months.length > 1 ? `<div style="display:flex;gap:4px;align-items:flex-end;height:56px;margin-top:10px">${months.map((x) => `<div title="Tháng ${x.m}: ${fmtVnd(x.v)}" style="flex:1;text-align:center"><div style="height:${Math.round((Math.abs(x.v) / maxM) * 40)}px;background:var(--momo-magenta);border-radius:4px 4px 0 0;opacity:.8"></div><div class="muted-sm" style="margin:2px 0 0;font-size:10px">T${x.m}</div></div>`).join("")}</div>` : ""}
     </div>
 
@@ -1723,6 +1851,7 @@ function renderOwnerPhone() {
       </div>
 
       ${renderAgentActionBox(agent)}
+      ${feats.staff_pos_enabled ? renderStaffInviteCard() : ""}
     `;
   } else if (tab === "cfo") {
     if (!cfo) {

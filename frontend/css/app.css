@@ -857,3 +857,15 @@ html, body {
   font-size: 11px;
   font-weight: 600;
 }
+
+/* Đăng ký theo vai: thẻ chọn vai và mô hình kinh doanh */
+.role-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.industry-pick { display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 4px; }
+.pick-card { display: flex; align-items: center; gap: 8px; border: 1px solid #ececf0; border-radius: 12px; padding: 8px 10px; cursor: pointer; background: #fff; min-width: 0; }
+.role-pick .pick-card { flex-direction: column; text-align: center; gap: 2px; padding: 8px 4px; }
+.pick-card input { position: absolute; opacity: 0; pointer-events: none; }
+.pick-card b { display: block; font-size: 13px; }
+.pick-card small { display: block; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.pick-ico { font-size: 18px; }
+.pick-card:has(input:checked) { border-color: var(--momo-magenta); background: var(--momo-blush); box-shadow: 0 0 0 1px var(--momo-magenta) inset; }
+.pick-card:has(input:focus-visible) { outline: 2px solid var(--momo-magenta); outline-offset: 2px; }

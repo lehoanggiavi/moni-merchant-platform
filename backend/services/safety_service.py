@@ -211,7 +211,11 @@ def _build_merchant_context_facts(db: Session, merchant: Merchant) -> Tuple[List
     pct_of_threshold = round(annualized_est / max(1.0, threshold) * 100.0, 1)
 
     facts: List[str] = []
-    if annualized_est < threshold:
+    if tax_est["level"] == "no_data":
+        facts.append(
+            f"Đối chiếu Sổ Thuế ({merchant.name}): chưa có giao dịch để ước tính doanh thu năm — không suy ra diện miễn thuế."
+        )
+    elif annualized_est < threshold:
         facts.append(
             f"Đối chiếu Sổ Thuế ({merchant.name}): Doanh thu ước tính năm {annualized_est:,.0f}đ "
             f"({pct_of_threshold}% ngưỡng {threshold:,.0f}đ theo NĐ 68 & NĐ 141/2026) — hiện ở diện miễn thuế GTGT/TNCN."
