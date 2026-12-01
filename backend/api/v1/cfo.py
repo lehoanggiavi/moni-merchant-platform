@@ -8,6 +8,7 @@ from backend.core.database import get_db
 from backend.core.security import require_roles
 from backend.models.entities import CustomerDebt, SupplierInvoice
 from backend.schemas.cfo import (
+    CashflowRagRequest,
     CodBatchCreateRequest,
     CustomerDebtCollectRequest,
     CustomerDebtCreateRequest,
@@ -17,6 +18,7 @@ from backend.schemas.cfo import (
     SweepRequest,
 )
 from backend.schemas.common import ModuleStatusItem
+from backend.services.cashflow_rag_service import ask_cashflow_rag, get_cashflow_rag_status
 from backend.services.cfo_service import (
     adjust_reserve,
     collect_customer_debt,
@@ -44,6 +46,8 @@ def cfo_status(user=Depends(require_roles("owner"))) -> ModuleStatusItem:
         allowed_roles=["owner"],
         next_endpoints=[
             "GET /api/v1/cfo/dashboard",
+            "GET /api/v1/cfo/rag/status",
+            "POST /api/v1/cfo/rag/ask",
             "POST /api/v1/cfo/sweep",
             "POST /api/v1/cfo/invoices",
             "POST /api/v1/cfo/customer-debts",
@@ -58,6 +62,22 @@ def cfo_status(user=Depends(require_roles("owner"))) -> ModuleStatusItem:
 def read_cfo_dashboard(user=Depends(require_roles("owner")), db: Session = Depends(get_db)):
     merchant = get_owner_merchant(db, user)
     return get_cfo_dashboard(db, merchant)
+
+
+@router.get("/rag/status")
+def read_cfo_rag_status(user=Depends(require_roles("owner")), db: Session = Depends(get_db)):
+    merchant = get_owner_merchant(db, user)
+    return get_cashflow_rag_status(db, merchant, user)
+
+
+@router.post("/rag/ask")
+def ask_cfo_rag_endpoint(
+    payload: CashflowRagRequest,
+    user=Depends(require_roles("owner")),
+    db: Session = Depends(get_db),
+):
+    merchant = get_owner_merchant(db, user)
+    return ask_cashflow_rag(db, merchant, user, payload)
 
 
 @router.post("/sweep")

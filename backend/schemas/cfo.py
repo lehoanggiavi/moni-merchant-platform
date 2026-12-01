@@ -56,3 +56,9 @@ class ReserveAdjustRequest(BaseModel):
     action: str = Field(..., pattern="^(deposit_in|deposit_release|cod_add|cod_settle)$")
     amount: float = Field(..., gt=0)
     note: str = Field(default="", max_length=250)
+
+
+class CashflowRagRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=800)
+    top_k: int = Field(default=6, ge=2, le=12)
+    include_plan_simulation: bool = True

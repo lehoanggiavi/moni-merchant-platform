@@ -52,6 +52,8 @@ def list_system_modules() -> List[ModuleStatusItem]:
             allowed_roles=["owner"],
             next_endpoints=[
                 "GET /api/v1/cfo/dashboard",
+                "GET /api/v1/cfo/rag/status",
+                "POST /api/v1/cfo/rag/ask",
                 "POST /api/v1/cfo/sweep",
                 "POST /api/v1/cfo/invoices",
                 "POST /api/v1/cfo/customer-debts",

@@ -53,6 +53,34 @@ class Settings:
         return os.environ.get("APP_ENV", "development").strip().lower()
 
     @property
+    def gemini_api_key(self) -> str:
+        for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            val = os.environ.get(k, "").strip()
+            if val:
+                return val
+        sono_base = os.environ.get("SONO_LLM_BASE_URL", "").strip().lower()
+        if "generativelanguage.googleapis.com" in sono_base:
+            val = os.environ.get("SONO_LLM_API_KEY", "").strip()
+            if val:
+                return val
+        return ""
+
+    @property
+    def gemini_base_url(self) -> str:
+        return os.environ.get(
+            "GEMINI_BASE_URL",
+            "https://generativelanguage.googleapis.com/v1beta",
+        ).strip().rstrip("/")
+
+    @property
+    def gemini_model(self) -> str:
+        return os.environ.get("GEMINI_MODEL", "gemini-3.5-flash").strip()
+
+    @property
+    def gemini_embedding_model(self) -> str:
+        return os.environ.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip()
+
+    @property
     def llm_api_key(self) -> str:
         for k in ("DASHSCOPE_API_KEY", "QWEN_API_KEY", "OPENAI_API_KEY"):
             val = os.environ.get(k, "").strip()
