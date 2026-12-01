@@ -7,7 +7,7 @@ primary_region = "sin"
 [env]
   APP_ENV = "production"
   PORT = "8080"
-  DATABASE_URL = "sqlite:////data/moni.db"
+  DATABASE_URL = "sqlite:////data/moni_v2.db"  # bản tích hợp; moni.db cũ giữ nguyên trên volume
   SONO_LLM_PROVIDER = "openai_compat"
   SONO_LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
   SONO_LLM_MODEL = "gemini-3.5-flash-lite"
@@ -33,4 +33,4 @@ primary_region = "sin"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  memory = "1gb"  # code ML của partner (xgboost, scikit-learn) cần RAM

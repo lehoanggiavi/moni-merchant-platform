@@ -1,6 +1,6 @@
 # Deploy (Fly.io, khu vực Singapore)
 
-**Đang chạy:** https://moni-merchant-d4aa9a.fly.dev (app `moni-merchant-d4aa9a`, 1 máy, volume `moni_data` 1GB). Cập nhật: `fly deploy --ha=false`.
+**Đang chạy:** https://moni-merchant-d4aa9a.fly.dev (app `moni-merchant-d4aa9a`, 1 máy 1GB RAM, volume `moni_data` 1GB). Từ 01/12 chạy nhánh `feat/so-no-tich-hop` (bản tích hợp với main của partner), DB `/data/moni_v2.db`; DB cũ `/data/moni.db` giữ nguyên. Cập nhật: `fly deploy --ha=false`.
 
 Vì sao Fly: cần **1 tiến trình chạy liên tục** (WebSocket, giới hạn tần suất trong bộ nhớ) và **ổ lưu bền** cho SQLite.
 Vercel/Cloudflare kiểu serverless không giữ được WebSocket và file DB. `fly.toml` đã cấu hình: máy không ngủ, HTTPS, kiểm tra `/healthz`.
