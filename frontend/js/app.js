@@ -141,6 +141,7 @@ async function handleRegister(evt) {
 }
 
 function logout() {
+  unmountSono();
   setToken("");
   appState.user = null;
   appState.cfo = null;
@@ -446,9 +447,27 @@ function renderPayablesAndDebtsSection(cfo) {
       <div class="seg-tabs" style="margin-bottom:10px">
         <button class="seg-btn ${activeTab === "payables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='payables';renderOwnerPhone()">📤 Phải trả NCC</button>
         <button class="seg-btn ${activeTab === "receivables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='receivables';renderOwnerPhone()">📥 Khách mua chịu (${fmtShort(cfo.total_customer_receivables)})</button>
+        <button class="seg-btn ${activeTab === "twoway" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='twoway';renderOwnerPhone()">🤝 Khách xác nhận</button>
       </div>
     `
     : "";
+
+  if (activeTab === "twoway") {
+    // Sổ Nợ hai phía: khách xác nhận khoản nợ trong ví của họ, nợ tự gạch khi khách quét QR.
+    // Component nằm ở sono-views.js; được gắn sau khi render (mountSonoIfNeeded).
+    return `
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <h3 class="card-h">📒 Công nợ 2 chiều (Tạp hóa)</h3>
+          <a class="btn-outline-sm" href="/sono" target="_blank" rel="noopener" style="text-decoration:none">Xem hai phía ↗</a>
+        </div>
+        ${twoWaySummary}
+        ${twoWayTabs}
+        <div class="muted-sm" style="margin-bottom:8px">Khách xác nhận khoản nợ trong ví MoMo của họ. Nợ tự gạch khi khách quét QR mua hàng và chọn trả luôn nợ cũ.</div>
+        <div id="sonoMount"></div>
+      </div>
+    `;
+  }
 
   if (activeTab === "receivables") {
     const addDebtForm = appState.showAddDebtForm
@@ -1105,7 +1124,24 @@ function renderCopilotTab(cfo) {
   `;
 }
 
+let sonoView = null;
+
+function unmountSono() {
+  if (sonoView) {
+    sonoView.destroy(); // đóng WebSocket realtime của Sổ Nợ
+    sonoView = null;
+  }
+}
+
+function mountSonoIfNeeded() {
+  const el = document.getElementById("sonoMount");
+  if (!el || typeof Sono === "undefined") return;
+  sonoView = new Sono.MerchantView(el, { getToken });
+  sonoView.mount();
+}
+
 function renderOwnerPhone() {
+  unmountSono();
   const user = appState.user;
   const cfo = appState.cfo;
   const tab = appState.ownerTab;
@@ -1312,6 +1348,7 @@ function renderOwnerPhone() {
       <span class="mnav-ico">🧾</span><span class="mnav-txt">Thuế 2026</span>
     </button>
   `;
+  mountSonoIfNeeded();
 }
 
 // Live CFO Actions
