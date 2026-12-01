@@ -22,10 +22,18 @@
     "2027-02-08",
     "2027-02-09"
   ],
+  "estimate_method": {
+    "revenue_basis": "cash",
+    "vat_base": "full_revenue",
+    "pit_base": "revenue_above_threshold",
+    "verified": false,
+    "_note": "CHƯA KIỂM: cách tính thuế khi vượt ngưỡng và thời điểm ghi nhận doanh thu. Tra văn bản gốc rồi đổi verified."
+  },
   "industries": {
     "ban_le": { "label": "Bán lẻ / Tạp hóa", "vat_rate": 0.01, "pit_rate": 0.005 },
     "an_uong": { "label": "F&B / Ăn uống / Sản xuất", "vat_rate": 0.03, "pit_rate": 0.015 },
     "dich_vu": { "label": "Dịch vụ / Tư vấn", "vat_rate": 0.05, "pit_rate": 0.02 },
+    "online_cod": { "label": "Bán hàng online (phân phối hàng hóa)", "vat_rate": 0.01, "pit_rate": 0.005 },
     "khac": { "label": "Ngành nghề khác", "vat_rate": 0.02, "pit_rate": 0.01 }
   }
 }

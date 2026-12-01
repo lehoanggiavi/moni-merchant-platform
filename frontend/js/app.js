@@ -168,6 +168,8 @@ function logout() {
   appState.user = null;
   appState.cfo = null;
   appState.consumerHome = null;
+  appState.taxSummary = null; // Sổ Thuế của quán cũ không được hiện cho tài khoản sau
+  appState.taxFilings = null;
   appState.safetyOverview = null;
   appState.mlAudit = null;
   appState.staffShift = null;
@@ -255,6 +257,8 @@ async function switchOwnerTab(tab) {
   renderOwnerPhone();
   if (tab === "copilot") {
     await Promise.all([loadCopilotStatus(), refreshOwnerData(false)]);
+  } else if (tab === "tax") {
+    await Promise.all([loadTaxSummary(), refreshOwnerData(false)]);
   } else {
     await refreshOwnerData(false);
   }
@@ -276,6 +280,145 @@ async function switchOwnerToStaffMode() {
   await loadStaffShift();
   showToast("Đã khóa sang Chế độ Nhân viên (ẩn toàn bộ số dư & sổ thuế của Chủ quán)!");
   renderStaffPhone();
+}
+
+// ===================== SỔ THUẾ 2026 =====================
+// Số liệu do /api/v1/tax/summary bóc tách từ sổ quỹ. Mỗi con số bấm được để xem từng bút gốc ("số này lấy từ đâu").
+async function loadTaxSummary() {
+  const [sum, fil] = await Promise.all([apiRequest("/api/v1/tax/summary"), apiRequest("/api/v1/tax/filings")]);
+  if (sum.ok) appState.taxSummary = sum.data;
+  if (fil.ok) appState.taxFilings = fil.data;
+}
+
+function toggleTaxSource(code) {
+  appState.taxOpenSource = appState.taxOpenSource === code ? null : code;
+  renderOwnerPhone();
+}
+
+async function saveTaxFilingDraft(period) {
+  const { ok, data } = await apiRequest("/api/v1/tax/filings", { method: "POST", body: JSON.stringify({ period }) });
+  if (!ok) return showToast(data?.detail || "Chưa lưu được bản nháp.");
+  showToast(`Đã lưu nháp số liệu kỳ ${period}. Chủ quán tự kê khai trên eTax.`);
+  await loadTaxSummary();
+  renderOwnerPhone();
+}
+
+function renderTaxEntries(entries) {
+  return entries
+    .slice()
+    .reverse()
+    .slice(0, 30)
+    .map((e) => `<div class="row-between muted-sm" style="margin:2px 0"><span>${esc(e.date.split("-").reverse().join("/"))} · ${esc(e.note || e.category)}</span><strong>${fmtVnd(e.amount)}</strong></div>`)
+    .join("") + (entries.length > 30 ? `<div class="muted-sm">… và ${entries.length - 30} bút khác</div>` : "");
+}
+
+function renderTaxTab() {
+  const t = appState.taxSummary;
+  if (!t) return `<div class="card"><div class="muted-sm">Đang bóc tách Sổ Thuế…</div></div>`;
+  const rev = t.revenue;
+  const p = t.projection;
+  const thr = t.config.threshold;
+  const pct = Math.min(100, p.pct_of_threshold || 0);
+  const levelInfo = {
+    below_threshold: ["callout-ok", "Dưới ngưỡng miễn thuế"],
+    near_threshold: ["callout-warn", "Sắp chạm ngưỡng (trên 80%)"],
+    above_threshold: ["callout-danger", "Vượt ngưỡng: phải kê khai, nộp thuế"],
+    income_method: ["callout-danger", "Vượt 3 tỷ: tính thuế theo thu nhập"],
+  }[p.level] || ["callout-blue", ""];
+  const barColor = p.level === "below_threshold" ? "var(--emerald)" : p.level === "near_threshold" ? "var(--amber)" : "var(--crimson)";
+  const open = appState.taxOpenSource;
+  const est = t.tax_estimate.on_projection;
+  const months = rev.by_month.map((v, i) => ({ m: i + 1, v })).filter((x) => x.v !== 0);
+  const maxM = Math.max(1, ...months.map((x) => Math.abs(x.v)));
+  const method = t.config.method;
+
+  const sourceRows = rev.sources
+    .map((s) => `
+      <div class="list-item">
+        <button type="button" class="row-between" style="width:100%;background:none;border:0;padding:0;cursor:pointer;text-align:left;font:inherit" onclick="toggleTaxSource('${esc(s.code)}')" aria-expanded="${open === s.code}">
+          <span style="font-size:13px">${esc(s.label)} <span class="muted-sm">· ${s.entries.length} bút ${open === s.code ? "▴" : "▾"}</span></span>
+          <strong>${fmtVnd(s.amount)}</strong>
+        </button>
+        ${open === s.code ? `<div style="margin-top:6px">${renderTaxEntries(s.entries)}</div>` : ""}
+      </div>`)
+    .join("");
+  const refundRow = rev.refunds
+    ? `<div class="list-item">
+        <button type="button" class="row-between" style="width:100%;background:none;border:0;padding:0;cursor:pointer;text-align:left;font:inherit" onclick="toggleTaxSource('__refund')">
+          <span style="font-size:13px">Trừ hoàn tiền cho khách <span class="muted-sm">· ${rev.refund_entries.length} bút ${open === "__refund" ? "▴" : "▾"}</span></span>
+          <strong style="color:var(--crimson)">−${fmtVnd(rev.refunds)}</strong>
+        </button>
+        ${open === "__refund" ? `<div style="margin-top:6px">${renderTaxEntries(rev.refund_entries)}</div>` : ""}
+      </div>`
+    : "";
+  const excludedRows = rev.excluded.length
+    ? rev.excluded.map((x) => `<div class="row-between muted-sm" style="margin:3px 0"><span>${esc(x.label)} (${x.entries.length})</span><span>${fmtVnd(x.amount)}</span></div>`).join("")
+    : `<div class="muted-sm">Không có khoản nào.</div>`;
+  const cashRows = t.cash_expense_alerts.length
+    ? t.cash_expense_alerts.map((a) => `<div class="row-between muted-sm" style="margin:3px 0"><span>${esc(a.date.split("-").reverse().join("/"))} · ${esc(a.counterparty)}</span><strong>${fmtVnd(a.amount)}</strong></div>`).join("")
+    : `<div class="callout callout-ok" style="margin:0">Không có khoản chi tiền mặt từ ${fmtShort(t.config.cash_expense_limit)} trở lên.</div>`;
+  const filings = (appState.taxFilings || []).slice(0, 4)
+    .map((f) => `<div class="row-between muted-sm" style="margin:3px 0"><span>Kỳ ${esc(f.period)} · ${esc(f.form_code)} · lưu ${esc(f.saved_at.split("-").reverse().join("/"))}</span><span>${fmtShort(f.declared_revenue)} <span class="badge badge-warn">Nháp</span></span></div>`)
+    .join("");
+  const legal = t.legal.map((l) => `<li>${esc(l.ref)} ${l.verified ? `<span class="badge badge-ok">đã kiểm</span>` : `<span class="badge badge-warn">chưa kiểm</span>`}</li>`).join("");
+
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🧾 Sổ Thuế ${t.year} · ${esc(t.industry.label)}</h3>
+        <span class="badge badge-pink">Đến ${esc(t.as_of.split("-").reverse().join("/"))}</span>
+      </div>
+      <div class="muted-sm" style="margin-bottom:4px">Dự báo doanh thu cả năm so với ngưỡng miễn thuế ${fmtShort(thr)}</div>
+      <div style="font-size:24px;font-weight:800;margin:2px 0">${fmtVnd(p.annual_estimate)}</div>
+      <div style="height:10px;border-radius:999px;background:#f1f1f4;overflow:hidden" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
+        <div style="height:100%;width:${pct}%;background:${barColor}"></div>
+      </div>
+      <div class="row-between muted-sm"><span>${p.pct_of_threshold}% ngưỡng</span><span>${fmtShort(thr)}</span></div>
+      <div class="callout ${levelInfo[0]}" style="margin-top:8px"><strong>${levelInfo[1]}.</strong> ${esc(est.formula)}${est.applies ? ` Ước tính: GTGT ${fmtVnd(est.vat)}, TNCN ${fmtVnd(est.pit)}.` : ""}</div>
+      <div class="muted-sm">Cách dự báo: trung bình ${fmtVnd(p.daily_run_rate)}/ngày trong ${p.window_days} ngày gần nhất (tính cả ngày không bán), nhân 365.${p.data_since ? ` Dữ liệu trong app từ ${esc(p.data_since.split("-").reverse().join("/"))}.` : ""}</div>
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">Doanh thu tính thuế đã ghi nhận</h3>
+        <strong>${fmtVnd(rev.net)}</strong>
+      </div>
+      <div class="muted-sm" style="margin-bottom:6px">Bấm từng dòng để xem các bút gốc. Mỗi khoản chỉ tính một lần, lúc tiền về: bán chịu tính khi khách trả nợ, tiền cọc tính khi làm xong dịch vụ.</div>
+      ${sourceRows || `<div class="muted-sm">Chưa có doanh thu trong năm.</div>`}
+      ${refundRow}
+      ${months.length > 1 ? `<div style="display:flex;gap:4px;align-items:flex-end;height:56px;margin-top:10px">${months.map((x) => `<div title="Tháng ${x.m}: ${fmtVnd(x.v)}" style="flex:1;text-align:center"><div style="height:${Math.round((Math.abs(x.v) / maxM) * 40)}px;background:var(--momo-magenta);border-radius:4px 4px 0 0;opacity:.8"></div><div class="muted-sm" style="margin:2px 0 0;font-size:10px">T${x.m}</div></div>`).join("")}</div>` : ""}
+    </div>
+
+    <div class="card">
+      <h3 class="card-h" style="margin-bottom:6px">Không tính vào doanh thu</h3>
+      ${excludedRows}
+    </div>
+
+    <div class="card">
+      <h3 class="card-h" style="margin-bottom:6px">Chi tiền mặt từ ${fmtShort(t.config.cash_expense_limit)}</h3>
+      <div class="muted-sm" style="margin-bottom:6px">Khoản chi lớn nên chuyển khoản để có chứng từ.</div>
+      ${cashRows}
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">Nháp số liệu 01/CNKD</h3>
+        <span class="badge badge-warn">Không tự nộp</span>
+      </div>
+      <div class="muted-sm" style="margin-bottom:8px">Chốt số liệu của kỳ để chủ quán tự kê khai trên eTax. Moni không nộp thay.</div>
+      <div class="row-2">
+        <button class="btn-outline-sm" type="button" onclick="saveTaxFilingDraft('${t.year}-Q${Math.floor((Number(t.as_of.slice(5, 7)) - 1) / 3) + 1}')">Lưu nháp quý ${Math.floor((Number(t.as_of.slice(5, 7)) - 1) / 3) + 1}</button>
+        <button class="btn-sm-momo" type="button" onclick="saveTaxFilingDraft('${t.year}')">Lưu nháp cả năm ${t.year}</button>
+      </div>
+      ${filings ? `<div style="margin-top:8px">${filings}</div>` : ""}
+    </div>
+
+    <div class="card">
+      <h3 class="card-h" style="margin-bottom:6px">Căn cứ và giới hạn</h3>
+      <ul class="muted-sm" style="padding-left:18px;margin:0">${legal}</ul>
+      <div class="muted-sm" style="margin-top:6px">${esc(t.disclaimer)}${method.verified ? "" : " Cách tính khi vượt ngưỡng đang là ước tính theo cấu hình, cần đối chiếu văn bản gốc."}</div>
+    </div>
+  `;
 }
 
 function emptySlotCard(title, subtitle) {
@@ -1667,10 +1810,7 @@ function renderOwnerPhone() {
   } else if (tab === "safety") {
     bodyHtml = renderSafetyTab(cfo);
   } else if (tab === "tax") {
-    bodyHtml = `
-      ${emptySlotCard("Thước đo Ngưỡng 1 tỷ (Bước #5)", "Tách tiền cá nhân/cọc khách khỏi doanh thu tính thuế 2026")}
-      ${emptySlotCard("Đối chiếu & Tờ khai 01/CNKD", "Cảnh báo chi tiền mặt >= 5tr (NĐ 68) & xuất sổ sách")}
-    `;
+    bodyHtml = renderTaxTab();
   } else if (tab === "copilot") {
     bodyHtml = renderCopilotTab(cfo);
   }

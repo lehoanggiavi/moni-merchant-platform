@@ -92,11 +92,11 @@ def list_system_modules() -> List[ModuleStatusItem]:
         ),
         ModuleStatusItem(
             module="tax_2026",
-            title="Sổ Thuế Sạch 2026 (NĐ 68 & NĐ 141)",
-            state="skeleton",
+            title="Sổ Thuế Sạch 2026 (NĐ 141/2026, TT 18/2026 sửa đổi bởi TT 50/2026)",
+            state="ready",
             allowed_roles=["owner"],
-            next_endpoints=["GET /api/v1/tax/summary", "POST /api/v1/tax/filings"],
-            notes="Khung router + bảng TaxFiling/LearnedSender & config/tax_2026.json sẵn sàng — Bước lắp #5.",
+            next_endpoints=["GET /api/v1/tax/summary", "GET /api/v1/tax/filings", "POST /api/v1/tax/filings"],
+            notes="Bóc tách doanh thu từ sổ quỹ (tính một lần, lúc tiền về), so ngưỡng 1 tỷ, thuế ước tính, nháp 01/CNKD.",
         ),
         ModuleStatusItem(
             module="admin",

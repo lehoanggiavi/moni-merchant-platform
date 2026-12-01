@@ -193,19 +193,11 @@ def _build_merchant_context_facts(db: Session, merchant: Merchant) -> Tuple[List
     cur_date = get_settings().today
     threshold = _load_tax_threshold()
 
-    sales_rows = (
-        db.query(LedgerEntry)
-        .filter(
-            LedgerEntry.merchant_id == merchant.id,
-            LedgerEntry.direction == "in",
-            LedgerEntry.flow_type == "sales_rev",
-        )
-        .all()
-    )
-    observed_total = sum(float(r.amount) for r in sales_rows)
-    distinct_days = max(1, len({r.entry_date for r in sales_rows}))
-    daily_avg = observed_total / distinct_days if sales_rows else float(merchant.avg_daily_revenue or 2_000_000.0)
-    annualized_est = round(daily_avg * 365.0)
+    # Một nguồn số duy nhất với Sổ Thuế (bóc tách doanh thu, trừ hoàn tiền, nhịp theo ngày lịch).
+    from backend.services.tax_service import annual_revenue_estimate
+
+    tax_est = annual_revenue_estimate(db, merchant)
+    annualized_est = tax_est["annual_estimate"]
 
     pending_invoices = (
         db.query(SupplierInvoice)
@@ -221,12 +213,12 @@ def _build_merchant_context_facts(db: Session, merchant: Merchant) -> Tuple[List
     facts: List[str] = []
     if annualized_est < threshold:
         facts.append(
-            f"Đối chiếu Sổ CFO ({merchant.name}): Doanh thu ước tính năm {annualized_est:,.0f}đ "
+            f"Đối chiếu Sổ Thuế ({merchant.name}): Doanh thu ước tính năm {annualized_est:,.0f}đ "
             f"({pct_of_threshold}% ngưỡng {threshold:,.0f}đ theo NĐ 68 & NĐ 141/2026) — hiện ở diện miễn thuế GTGT/TNCN."
         )
     else:
         facts.append(
-            f"Đối chiếu Sổ CFO ({merchant.name}): Doanh thu ước tính năm {annualized_est:,.0f}đ — kê khai qua eTax Mobile, cơ quan thuế không thu qua STK cá nhân."
+            f"Đối chiếu Sổ Thuế ({merchant.name}): Doanh thu ước tính năm {annualized_est:,.0f}đ — kê khai qua eTax Mobile, cơ quan thuế không thu qua STK cá nhân."
         )
 
     facts.append(
@@ -237,8 +229,8 @@ def _build_merchant_context_facts(db: Session, merchant: Merchant) -> Tuple[List
     )
 
     return facts, {
-        "observed_sales_total": observed_total,
-        "observed_days": distinct_days,
+        "observed_sales_total": tax_est["recorded_net"],
+        "observed_days": tax_est["window_days"],
         "annualized_revenue_est": annualized_est,
         "tax_threshold": threshold,
         "pending_invoices_count": len(pending_invoices),
