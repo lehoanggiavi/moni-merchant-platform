@@ -20,6 +20,9 @@ class TaxRevenueRulesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
+        import os
+
+        os.environ["MONI_TAX_DOC_DIR"] = str(Path(cls._tmp.name) / "docs")
         import backend.core.database as db_mod
 
         db_mod.reconfigure_database(f"sqlite:///{(Path(cls._tmp.name) / 'tax_rules.db').as_posix()}")
@@ -246,6 +249,50 @@ class TaxRevenueRulesTests(unittest.TestCase):
             self.assertTrue(any(c.chunk_id == "merchant_tax_2026" for c in chunks))
         finally:
             db.close()
+
+    def test_10_cash_revenue_declared_counts_but_wallet_unchanged(self):
+        h = self.token("taphoa@giahung.vn")
+        before = self.summary(h)
+        wallet = self.client.get("/api/v1/cfo/dashboard", headers=h).json()["balances"]["wallet_balance"]
+        r = self.client.post("/api/v1/copilot/quick-cash", headers=h,
+                             json={"utterance": "Bán tiền mặt 1800000 · bán lẻ buổi sáng", "channel": "cash"})
+        self.assertEqual(r.status_code, 201, r.text)
+        s = self.summary(h)
+        self.assertEqual(s["revenue_ytd"], before["revenue_ytd"] + 1_800_000)
+        self.assertIn("quick_cash", {x["code"] for x in s["revenue_sources"]})
+        self.assertEqual(self.client.get("/api/v1/cfo/dashboard", headers=h).json()["balances"]["wallet_balance"], wallet)
+        row = next(x for x in self.client.get("/api/v1/tax/cashflow", headers=h).json()["rows"] if x["note"].startswith("Bán tiền mặt 1800000"))
+        self.assertEqual((row["channel"], row["taxable"]), ("Tiền mặt", "Có"))
+
+    def test_11_expense_document_upload(self):
+        import base64
+
+        h = self.token("owner@moc.vn")
+        exp = self.add_entry("cafe_moc", direction="out", amount=900_000, flow_type="opex", category="mat_bang",
+                             channel="bank_transfer", tax_doc_status="missing_doc")
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 200
+        body = {"filename": "hoa-don.png", "content_type": "image/png", "data_base64": base64.b64encode(png).decode()}
+        # đuôi là png nhưng nội dung không phải png: từ chối
+        bad = {**body, "data_base64": base64.b64encode(b"<script>alert(1)</script>").decode()}
+        self.assertEqual(self.client.post(f"/api/v1/tax/expenses/{exp}/documents", headers=h, json=bad).status_code, 415)
+        r = self.client.post(f"/api/v1/tax/expenses/{exp}/documents", headers=h, json=body)
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(r.json()["entry_tax_doc_status"], "tax_eligible")  # thiếu chứng từ -> hợp lệ
+        doc_id = r.json()["document"]["id"]
+        dl = self.client.get(f"/api/v1/tax/documents/{doc_id}", headers=h)
+        self.assertEqual((dl.status_code, dl.content), (200, png))
+        # quán khác không tải được, không đính được vào khoản chi của quán khác
+        other = self.token("spa@anyen.vn")
+        self.assertEqual(self.client.get(f"/api/v1/tax/documents/{doc_id}", headers=other).status_code, 404)
+        self.assertEqual(self.client.post(f"/api/v1/tax/expenses/{exp}/documents", headers=other, json=body).status_code, 404)
+        self.assertEqual(self.client.get(f"/api/v1/tax/documents/{doc_id}", headers=self.token("staff@moc.vn")).status_code, 403)
+        # chi tiền mặt >= 5tr: có chứng từ vẫn giữ cảnh báo (cần chuyển khoản)
+        cash = self.add_entry("cafe_moc", direction="out", amount=6_000_000, flow_type="cogs", category="nguyen_lieu",
+                              channel="cash", tax_doc_status="cash_over_5m_warn")
+        r = self.client.post(f"/api/v1/tax/expenses/{cash}/documents", headers=h, json=body)
+        self.assertEqual(r.json()["entry_tax_doc_status"], "cash_over_5m_warn")
+        flagged = {x["id"]: x for x in r.json()["summary"]["expense_audit"]["flagged_expenses"]}
+        self.assertEqual(len(flagged[cash]["documents"]), 1)
 
 
 if __name__ == "__main__":

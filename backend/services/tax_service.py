@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
 from backend.models.entities import CodBatch, LedgerEntry, Merchant, TaxFiling, User
-from backend.models.tax import TaxOpeningRevenue
+from backend.models.tax import TaxDocument, TaxOpeningRevenue
 from backend.schemas.tax import TaxFilingCreateRequest
 from backend.services.audit_service import write_audit_log
 
@@ -95,6 +95,7 @@ REVENUE_SOURCES: Dict[str, str] = {
     "consumer_qr": "Khách quét QR MoMo",
     "debt_collection": "Thu nợ bán chịu (tính lúc tiền về)",
     "service_completed": "Dịch vụ hoàn tất (chuyển từ tiền cọc)",
+    "quick_cash": "Ghi nhanh trong Moni (gồm tiền mặt tự khai)",
     "cod_gross": "Đơn COD đã đối soát (doanh thu gộp trước phí sàn)",
     "opening": "Tự khai: doanh thu trước khi dùng Moni (sổ giấy)",
     "other_sales": "Doanh thu khác",
@@ -301,6 +302,7 @@ def get_tax_summary(db: Session, merchant: Merchant, year: Optional[int] = None)
     cash_warn_rows = [e for e in out_expenses if getattr(e, "tax_doc_status", "") == "cash_over_5m_warn"]
     missing_doc_rows = [e for e in out_expenses if getattr(e, "tax_doc_status", "") == "missing_doc"]
 
+    docs = documents_by_entry(db, merchant.id)
     flagged_expenses = []
     for e in cash_warn_rows + missing_doc_rows:
         flagged_expenses.append(
@@ -312,6 +314,7 @@ def get_tax_summary(db: Session, merchant: Merchant, year: Optional[int] = None)
                 "channel": e.channel,
                 "tax_doc_status": e.tax_doc_status,
                 "note": e.note,
+                "documents": docs.get(e.id, []),
                 "reason": (
                     f"Chi tiền mặt >= {cash_limit:,.0f}đ — NĐ 68 yêu cầu chuyển khoản để được tính chi phí hợp lệ"
                     if e.tax_doc_status == "cash_over_5m_warn"
@@ -384,6 +387,7 @@ def get_tax_summary(db: Session, merchant: Merchant, year: Optional[int] = None)
             "missing_doc_count": len(missing_doc_rows),
             "missing_doc_total": round(sum(float(e.amount) for e in missing_doc_rows)),
             "flagged_expenses": flagged_expenses,
+            "documented_count": sum(1 for e in out_expenses if e.id in docs),
         },
         "filings": [_serialize_filing(f) for f in filings],
     }
@@ -430,7 +434,13 @@ def cashflow_table(db: Session, merchant: Merchant, year: Optional[int] = None) 
     """Toàn bộ dòng tiền trong năm đã phân loại, cộng các dòng COD gộp và doanh thu tự khai."""
     year = year or get_settings().today.year
     lines = revenue_lines(db, merchant, year)
-    rows = [classify_entry(e) for e in lines["entries"]]
+    docs = documents_by_entry(db, merchant.id)
+    rows = []
+    for e in lines["entries"]:
+        r = classify_entry(e)
+        if docs.get(e.id):
+            r["doc_status"] = f"{r['doc_status']} · đã đính {len(docs[e.id])} tệp".strip(" ·")
+        rows.append(r)
     for src in lines["sources"]:
         if src["code"] in ("cod_gross", "opening"):
             for x in src["entries"]:
@@ -520,6 +530,87 @@ def tax_brief(db: Session, merchant: Merchant) -> Dict[str, Any]:
     if not s["estimate_verified"]:
         lines.append("Lưu ý: số thuế là ƯỚC TÍNH theo cấu hình, chưa đối chiếu văn bản gốc.")
     return {"text": " ".join(lines), "summary": s}
+
+
+# ============================================================== Chứng từ chi phí
+DOC_MAX_BYTES = 3 * 1024 * 1024
+DOC_TYPES = {"image/jpeg": (b"\xff\xd8\xff", ".jpg"), "image/png": (b"\x89PNG\r\n\x1a\n", ".png"),
+             "application/pdf": (b"%PDF-", ".pdf")}
+
+
+def _doc_dir():
+    """Thư mục lưu chứng từ: cạnh file SQLite (trên Fly là volume /data), ngoài ra instance/tax_docs."""
+    import os
+    from pathlib import Path
+
+    from backend.core.config import INSTANCE_DIR
+
+    override = os.environ.get("MONI_TAX_DOC_DIR", "").strip()
+    url = os.environ.get("DATABASE_URL", "")
+    base = Path(url.replace("sqlite:///", "", 1)).parent if url.startswith("sqlite:///") else INSTANCE_DIR
+    d = Path(override) if override else base / "tax_docs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def attach_document(db: Session, merchant: Merchant, user: User, entry_id: int, filename: str, content_type: str,
+                    data_b64: str) -> Dict[str, Any]:
+    """Đính chứng từ vào một khoản chi của chính quán. Khoản 'thiếu chứng từ' thành 'hợp lệ';
+    khoản chi tiền mặt từ ngưỡng 5tr vẫn giữ cảnh báo (chứng từ không thay được yêu cầu chuyển khoản)."""
+    import base64
+    import secrets as _secrets
+
+    entry = db.query(LedgerEntry).filter(LedgerEntry.id == entry_id, LedgerEntry.merchant_id == merchant.id).first()
+    if entry is None or entry.direction != "out":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy khoản chi.")
+    if content_type not in DOC_TYPES:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Chỉ nhận ảnh JPG, PNG hoặc PDF.")
+    try:
+        raw = base64.b64decode(data_b64, validate=True)
+    except Exception:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Tệp không hợp lệ.")
+    if not raw or len(raw) > DOC_MAX_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Tệp tối đa 3 MB.")
+    magic, ext = DOC_TYPES[content_type]
+    if not raw.startswith(magic):
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Nội dung tệp không khớp định dạng.")
+    key = f"{merchant.id}_{entry.id}_{_secrets.token_hex(8)}{ext}"
+    (_doc_dir() / key).write_bytes(raw)
+    safe_name = "".join(c for c in (filename or "chung-tu") if c.isalnum() or c in " ._-()")[:120] or "chung-tu"
+    doc = TaxDocument(merchant_id=merchant.id, ledger_entry_id=entry.id, filename=safe_name, content_type=content_type,
+                      size_bytes=len(raw), storage_key=key, uploaded_by_user_id=user.id,
+                      uploaded_at=get_settings().today.isoformat())
+    db.add(doc)
+    if entry.tax_doc_status in ("missing_doc", "pending_doc"):
+        entry.tax_doc_status = "tax_eligible"
+    db.commit()
+    write_audit_log(db, actor_email=user.email, actor_role=user.role, action="TAX_DOC_ATTACHED",
+                    resource=f"/api/v1/tax/expenses/{entry.id}/documents", status_code=201, merchant_id=merchant.id,
+                    detail=f"Đính chứng từ {content_type} {len(raw)} byte vào khoản chi #{entry.id}")
+    return {"ok": True, "document": _doc_out(doc), "entry_tax_doc_status": entry.tax_doc_status,
+            "summary": get_tax_summary(db, merchant)}
+
+
+def _doc_out(d: TaxDocument) -> Dict[str, Any]:
+    return {"id": d.id, "ledger_entry_id": d.ledger_entry_id, "filename": d.filename, "content_type": d.content_type,
+            "size_bytes": d.size_bytes, "uploaded_at": d.uploaded_at}
+
+
+def document_file(db: Session, merchant: Merchant, doc_id: int):
+    d = db.query(TaxDocument).filter(TaxDocument.id == doc_id, TaxDocument.merchant_id == merchant.id).first()
+    if d is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy chứng từ.")
+    path = _doc_dir() / d.storage_key
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tệp chứng từ không còn trên máy chủ.")
+    return d, path
+
+
+def documents_by_entry(db: Session, merchant_id: str) -> Dict[int, List[Dict[str, Any]]]:
+    out: Dict[int, List[Dict[str, Any]]] = {}
+    for d in db.query(TaxDocument).filter(TaxDocument.merchant_id == merchant_id).order_by(TaxDocument.id).all():
+        out.setdefault(d.ledger_entry_id, []).append(_doc_out(d))
+    return out
 
 
 def annual_revenue_estimate(db: Session, merchant: Merchant) -> Dict[str, Any]:

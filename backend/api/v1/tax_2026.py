@@ -4,18 +4,20 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
 from backend.core.database import get_db
 from backend.core.security import require_roles
 from backend.schemas.common import ModuleStatusItem
-from backend.schemas.tax import OpeningRevenueRequest, TaxFilingCreateRequest
+from backend.schemas.tax import OpeningRevenueRequest, TaxDocumentUpload, TaxFilingCreateRequest
 from backend.services.cfo_service import get_owner_merchant
 from backend.services.tax_service import (
     cashflow_csv,
+    attach_document,
     cashflow_table,
+    document_file,
     create_tax_filing_draft,
     get_tax_summary,
     set_opening_revenue,
@@ -76,3 +78,18 @@ def export_cashflow_csv(user=Depends(require_roles("owner")), db: Session = Depe
     year = get_settings().today.year
     return Response(content=body.encode("utf-8"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="dong-tien-{year}-{merchant.id}.csv"'})
+
+
+@router.post("/expenses/{entry_id}/documents", status_code=201)
+def upload_expense_document(entry_id: int, payload: TaxDocumentUpload, user=Depends(require_roles("owner")),
+                            db: Session = Depends(get_db)):
+    """Đính chứng từ (JPG/PNG/PDF ≤ 3 MB) vào một khoản chi của quán."""
+    merchant = get_owner_merchant(db, user)
+    return attach_document(db, merchant, user, entry_id, payload.filename, payload.content_type, payload.data_base64)
+
+
+@router.get("/documents/{doc_id}")
+def download_document(doc_id: int, user=Depends(require_roles("owner")), db: Session = Depends(get_db)):
+    d, path = document_file(db, get_owner_merchant(db, user), doc_id)
+    return FileResponse(str(path), media_type=d.content_type, filename=d.filename,
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})

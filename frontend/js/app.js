@@ -1561,6 +1561,66 @@ function renderCashflowGroupsCard() {
 }
 
 // Ngưỡng 1 tỷ hiển thị như thanh "usage": đã dùng (đậm) + dự kiến đến cuối năm (nhạt) + bao giờ chạm ngưỡng.
+// Đính chứng từ (ảnh/PDF ≤ 3 MB) vào khoản chi; gửi base64 trong JSON.
+async function uploadTaxDoc(entryId, input) {
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  if (file.size > 3 * 1024 * 1024) return showToast("Tệp tối đa 3 MB.");
+  const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+  const { ok, data } = await apiRequest(`/api/v1/tax/expenses/${entryId}/documents`, {
+    method: "POST",
+    body: JSON.stringify({ filename: file.name, content_type: file.type, data_base64: String(dataUrl).split(",")[1] || "" }),
+  });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa đính được chứng từ.");
+  appState.taxSummary = data.summary;
+  showToast(data.entry_tax_doc_status === "tax_eligible" ? "Đã đính chứng từ: khoản chi chuyển sang hợp lệ." : "Đã đính chứng từ. Chi tiền mặt ≥ 5tr vẫn cần chuyển khoản để tính chi phí hợp lệ.");
+  await loadTaxSummary();
+  renderOwnerPhone();
+}
+
+async function openTaxDoc(docId) {
+  const res = await fetch(`/api/v1/tax/documents/${docId}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) return showToast("Không mở được chứng từ.");
+  const url = URL.createObjectURL(await res.blob());
+  window.open(url, "_blank", "noopener");
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// Khai doanh thu tiền mặt (ngoài ví) vào sổ: dùng ô ghi nhanh của Moni, kênh tiền mặt.
+async function declareCashRevenue(evt) {
+  evt.preventDefault();
+  const amount = Number(String(document.getElementById("cashDeclAmt").value).replace(/[^0-9]/g, "")) || 0;
+  const desc = (document.getElementById("cashDeclNote").value || "").replace(/[0-9]/g, "").trim().slice(0, 120);
+  if (amount <= 0) return showToast("Nhập số tiền mặt đã bán.");
+  const { ok, data } = await apiRequest("/api/v1/copilot/quick-cash", {
+    method: "POST",
+    body: JSON.stringify({ utterance: `Bán tiền mặt ${amount}${desc ? " · " + desc : ""}`, channel: "cash" }),
+  });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa ghi được.");
+  showToast(`Đã ghi ${fmtVnd(amount)} doanh thu tiền mặt (tự khai) vào sổ.`);
+  await loadTaxSummary();
+  renderOwnerPhone();
+}
+
+function renderCashDeclareCard() {
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">💵 Khai doanh thu tiền mặt</h3>
+        <span class="badge badge-warn">Tự khai</span>
+      </div>
+      <div class="muted-sm" style="margin-bottom:6px">Tiền mặt khách trả không đi qua ví. Khai vào đây để Sổ Thuế và thanh ngưỡng tính đủ; khoản này ghi nhãn tiền mặt, không làm đổi số dư ví.</div>
+      <form onsubmit="declareCashRevenue(event)">
+        <div class="row-2">
+          <div class="field" style="margin-bottom:6px"><label for="cashDeclAmt">Số tiền (đ)</label><input id="cashDeclAmt" class="input" inputmode="numeric" placeholder="VD: 1800000" /></div>
+          <div class="field" style="margin-bottom:6px"><label for="cashDeclNote">Mô tả</label><input id="cashDeclNote" class="input" maxlength="120" placeholder="VD: bán lẻ buổi sáng" /></div>
+        </div>
+        <button class="btn-sm-momo" type="submit">Ghi doanh thu tiền mặt</button>
+      </form>
+    </div>`;
+}
+
 function renderThresholdUsage(tx, color) {
   const u = tx.threshold_usage;
   if (!u) return "";
@@ -1680,6 +1740,10 @@ function renderTaxTab(cfo) {
           <div class="alert-clean warn" style="margin-top:8px">
             <div class="alert-clean-title">${esc(ex.counterparty)} · ${fmtVnd(ex.amount)}</div>
             <div class="muted-sm" style="margin:2px 0">${esc(ex.entry_date)} · ${esc(ex.reason)}</div>
+            <div class="row-between" style="margin-top:6px;gap:6px;flex-wrap:wrap">
+              <span class="muted-sm" style="margin:0">${(ex.documents || []).length ? (ex.documents || []).map((d) => `<button type="button" class="btn-outline-sm" style="margin:2px 4px 0 0" onclick="openTaxDoc(${d.id})">📎 ${esc(d.filename)}</button>`).join("") : "Chưa có chứng từ"}</span>
+              <label class="btn-sm-momo" style="cursor:pointer">📷 Đính chứng từ<input type="file" accept="image/jpeg,image/png,application/pdf" hidden onchange="uploadTaxDoc(${ex.id}, this)"/></label>
+            </div>
           </div>
         `
         )
@@ -1728,6 +1792,7 @@ function renderTaxTab(cfo) {
       <div class="muted-sm" style="margin-top:6px">${taxProjectionText(tx)}${tx.estimate_verified ? "" : " Thuế là <b>ước tính</b> theo cấu hình, chưa đối chiếu văn bản gốc."}</div>
     </div>
 
+    ${renderCashDeclareCard()}
     ${renderOpeningRevenueCard(tx)}
     ${renderTaxSourcesCard(tx)}
     ${renderCashflowGroupsCard()}

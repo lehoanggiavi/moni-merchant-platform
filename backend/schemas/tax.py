@@ -18,3 +18,10 @@ class OpeningRevenueRequest(BaseModel):
     year: int = Field(ge=2020, le=2100)
     months: Dict[int, float]
     note: str = Field(default="", max_length=200)
+
+
+class TaxDocumentUpload(BaseModel):
+    """Chứng từ gửi dạng base64 (không cần thư viện multipart). Tối đa 3 MB sau giải mã."""
+    filename: str = Field(default="chung-tu", max_length=160)
+    content_type: str = Field(pattern="^(image/jpeg|image/png|application/pdf)$")
+    data_base64: str = Field(min_length=8, max_length=4_300_000)
