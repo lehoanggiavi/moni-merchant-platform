@@ -863,9 +863,10 @@ html, body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
-  background: #f1f5f9;
+  background: var(--canvas, #f1f5f9);
+  border: 1px solid var(--line, #e5e7eb);
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--r-md, 10px);
   margin-bottom: 10px;
 }
 
@@ -873,7 +874,7 @@ html, body {
   border: 0;
   background: transparent;
   padding: 7px 10px;
-  border-radius: 9px;
+  border-radius: var(--r-sm, 8px);
   font-size: 12px;
   font-weight: 700;
   color: var(--muted);
@@ -882,9 +883,9 @@ html, body {
 }
 
 .moni-subtab-btn.active {
-  background: #fff;
+  background: var(--surface, #fff);
   color: var(--momo-magenta);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--shadow-card, 0 2px 6px rgba(15, 23, 42, 0.08));
 }
 
 .moni-chat-feed {
@@ -901,7 +902,7 @@ html, body {
   max-width: 86%;
   background: linear-gradient(135deg, var(--momo-pink), var(--momo-magenta));
   color: #fff;
-  border-radius: 14px 14px 4px 14px;
+  border-radius: var(--r-lg, 12px) var(--r-lg, 12px) 4px var(--r-lg, 12px);
   padding: 9px 12px;
   font-size: 12.5px;
   line-height: 1.45;
@@ -910,9 +911,9 @@ html, body {
 .moni-msg-bot {
   align-self: flex-start;
   max-width: 96%;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 14px 14px 14px 4px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: var(--r-lg, 12px) var(--r-lg, 12px) var(--r-lg, 12px) 4px;
   padding: 10px 12px;
   font-size: 12.5px;
   line-height: 1.5;
@@ -920,19 +921,19 @@ html, body {
 }
 
 .moni-draft-card {
-  border: 1.5px solid #f472b6;
-  background: #fdf2f8;
-  border-radius: 12px;
+  border: 1.5px solid var(--momo-border, #f472b6);
+  background: var(--momo-blush, #fdf2f8);
+  border-radius: var(--r-lg, 12px);
   padding: 10px 12px;
   margin-top: 8px;
 }
 
 .moni-draft-card.done {
-  border-color: #a7f3d0;
-  background: #ecfdf5;
+  border-color: var(--ok-line, #e6dde4);
+  background: var(--ok-bg, #f5f3f6);
 }
 
 .moni-draft-card.muted {
-  border-color: #e2e8f0;
-  background: #f8fafc;
+  border-color: var(--line, #e2e8f0);
+  background: var(--canvas, #f8fafc);
 }

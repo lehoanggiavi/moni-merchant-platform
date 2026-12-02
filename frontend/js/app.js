@@ -184,6 +184,7 @@ function logout() {
   appState.safetyOverview = null;
   appState.mlAudit = null;
   appState.taxSummary = null;
+  appState.taxCashflow = null;
   appState.staffShift = null;
   appState.vendorCheckResult = null;
   appState.vendorCheckDraft = null;
@@ -264,8 +265,9 @@ async function loadCfoRagStatus() {
 }
 
 async function loadTaxSummary() {
-  const { ok, data } = await apiRequest("/api/v1/tax/summary");
-  if (ok) appState.taxSummary = data;
+  const [sum, flow] = await Promise.all([apiRequest("/api/v1/tax/summary"), apiRequest("/api/v1/tax/cashflow")]);
+  if (sum.ok) appState.taxSummary = sum.data;
+  if (flow.ok) appState.taxCashflow = flow.data;
 }
 
 function markCashflowRagStale() {
@@ -361,13 +363,13 @@ function renderForecastSvg(days) {
     <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block">
       <defs>
         <linearGradient id="cfGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#059669" stop-opacity="0.26"/>
-          <stop offset="100%" stop-color="#059669" stop-opacity="0.02"/>
+          <stop offset="0%" stop-color="var(--emerald)" stop-opacity="0.26"/>
+          <stop offset="100%" stop-color="var(--emerald)" stop-opacity="0.02"/>
         </linearGradient>
       </defs>
       <line x1="${padX}" y1="${zeroY.toFixed(1)}" x2="${w - padX}" y2="${zeroY.toFixed(1)}" stroke="#dc2626" stroke-dasharray="4 3" stroke-width="1"/>
       <path d="${areaD}" fill="url(#cfGrad)" />
-      <path d="${pathD}" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="${pathD}" fill="none" stroke="var(--emerald)" stroke-width="2.4" stroke-linecap="round"/>
       <text x="${padX}" y="${h - 2}" font-size="9" fill="#6b7280">${esc(days[0].label)}</text>
       <text x="${w / 2 - 12}" y="${h - 2}" font-size="9" fill="#6b7280">${esc(days[6]?.label || "")}</text>
       <text x="${w - padX - 24}" y="${h - 2}" font-size="9" fill="#6b7280">${esc(days[days.length - 1].label)}</text>
@@ -637,16 +639,19 @@ function renderPayablesAndDebtsSection(cfo) {
     `
     : "";
 
-  const filteredPayables = (cfo.payables || []).filter(
-    (p) => appState.selectedPayableGroup === "all" || p.expense_group === appState.selectedPayableGroup
-  );
+  // Gọn: khoản chưa trả lên trước (gần hạn nhất trước), khoản đã trả xuống cuối; chỉ hiện 3 khoản đầu.
+  const filteredPayables = (cfo.payables || [])
+    .filter((p) => appState.selectedPayableGroup === "all" || p.expense_group === appState.selectedPayableGroup)
+    .slice()
+    .sort((a, b) => (a.status === "paid") - (b.status === "paid") || Number(a.days_left ?? 999) - Number(b.days_left ?? 999));
+  const PAYABLES_VISIBLE = 3;
   const pendingReviewInvIds = new Set(
     (appState.safetyOverview?.recent_events || [])
       .filter((e) => e.owner_feedback === "pending" && (e.decision === "HOLD" || e.decision === "CAUTION") && e.context?.invoice_id)
       .map((e) => Number(e.context.invoice_id))
   );
 
-  const payablesListHtml = filteredPayables
+  const payablesListHtml = (appState.showAllPayables ? filteredPayables : filteredPayables.slice(0, PAYABLES_VISIBLE))
     .map((p) => {
       const isPaid = p.status === "paid";
       const isHold = p.status === "on_hold_verification";
@@ -666,7 +671,7 @@ function renderPayablesAndDebtsSection(cfo) {
             <div>
               <strong style="font-size:13px">${esc(p.supplier_name)}</strong>${depositTag}${holdTag}${reviewTag}${disputeTag}
               <div class="muted-sm" style="margin:2px 0">${grpMeta ? grpMeta.icon + " " + esc(grpMeta.label) : esc(p.expense_group)}${codeText}${periodText} · Hạn ${esc(p.due_date.split("-").reverse().join("/"))}</div>
-              ${isPartial ? `<div class="muted-sm" style="margin:2px 0;color:#047857">Đã trả ${fmtShort(p.paid_amount)} / ${fmtShort(p.amount)} · Còn lại ${fmtShort(remAmt)}</div>` : ""}
+              ${isPartial ? `<div class="muted-sm" style="margin:2px 0;color:var(--emerald)">Đã trả ${fmtShort(p.paid_amount)} / ${fmtShort(p.amount)} · Còn lại ${fmtShort(remAmt)}</div>` : ""}
             </div>
             <span class="badge ${isPaid ? "badge-ok" : isHold || p.days_left <= 3 ? "badge-danger" : "badge-warn"}">
               ${isPaid ? "Đã trả" : isHold ? "Đang xác minh" : `Còn ${p.days_left} ngày`}
@@ -696,6 +701,7 @@ function renderPayablesAndDebtsSection(cfo) {
       ${groupButtons}
       ${addPayableForm}
       ${payablesListHtml || `<div class="muted-sm">Không có khoản phải trả nào trong nhóm này.</div>`}
+      ${filteredPayables.length > PAYABLES_VISIBLE ? `<button class="btn-outline-sm" type="button" style="width:100%;justify-content:center;margin-top:8px" onclick="appState.showAllPayables=!appState.showAllPayables;renderOwnerPhone()">${appState.showAllPayables ? "Thu gọn" : `Xem thêm ${filteredPayables.length - PAYABLES_VISIBLE} khoản (gồm khoản đã trả)`}</button>` : ""}
     </div>
   `;
 }
@@ -1350,7 +1356,7 @@ function renderSafetyTab(cfo) {
   const liveFacts = ov?.context_facts || [];
   const mResHtml = mRes
     ? `
-      <div class="card" style="border-color:${mRes.decision === "HOLD" ? "#fecaca" : mRes.decision === "CAUTION" ? "#fde68a" : "#a7f3d0"}">
+      <div class="card" style="border-color:${mRes.decision === "HOLD" ? "#fecaca" : mRes.decision === "CAUTION" ? "#fde68a" : "var(--ok-line)"}">
         <div class="alert-clean ${mRes.decision === "HOLD" ? "danger" : mRes.decision === "CAUTION" ? "warn" : "ok"}" style="margin-bottom:8px">
           <div class="alert-clean-title">${esc(mRes.title)}</div>
           ${(mRes.reasons || []).map((r) => `<div>• ${esc(r)}</div>`).join("")}
@@ -1444,7 +1450,7 @@ function renderCashflowRagSection(cfo) {
       const aft = sim.after || {};
       const solved = Boolean(sim.solves_deficit);
       planHtml = `
-        <div class="formula-box" style="margin-top:10px;border-color:${solved ? "#a7f3d0" : "#fde68a"}">
+        <div class="formula-box" style="margin-top:10px;border-color:${solved ? "var(--ok-line)" : "#fde68a"}">
           <div class="row-between" style="margin-bottom:4px">
             <strong style="font-size:12px">${esc(vp.title)}</strong>
             <span class="badge ${solved ? "badge-ok" : "badge-warn"}">${solved ? "✅ Hết âm quỹ" : "⚠️ Kiểm chứng mô phỏng"}</span>
@@ -1528,6 +1534,243 @@ function renderCashflowRagSection(cfo) {
   `;
 }
 
+// ---- Sổ Thuế: xem bút gốc, tự khai doanh thu sổ giấy, theo quý, xuất CSV ----
+function toggleTaxSource(code) {
+  appState.taxOpenSource = appState.taxOpenSource === code ? null : code;
+  renderOwnerPhone();
+}
+
+async function saveOpeningRevenue(evt) {
+  evt.preventDefault();
+  const tx = appState.taxSummary;
+  const months = {};
+  document.querySelectorAll("[data-open-month]").forEach((el) => {
+    months[el.dataset.openMonth] = Number(String(el.value).replace(/[^0-9]/g, "")) || 0;
+  });
+  const { ok, data } = await apiRequest("/api/v1/tax/opening-revenue", {
+    method: "PUT",
+    body: JSON.stringify({ year: tx.year, months, note: "sổ giấy" }),
+  });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa lưu được doanh thu tự khai.");
+  appState.taxSummary = data;
+  appState.taxOpeningOpen = false;
+  showToast("Đã lưu doanh thu tự khai. Dự báo cả năm được tính lại.");
+  renderOwnerPhone();
+}
+
+// Xuất bảng dòng tiền đã phân loại ra CSV (máy chủ phân loại; mở bằng Excel đọc đúng tiếng Việt).
+async function exportTaxCsv() {
+  const res = await fetch("/api/v1/tax/cashflow.csv", { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) return showToast("Chưa xuất được file CSV.");
+  const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "dong-tien.csv";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+// Dòng tiền: doanh thu tháng này theo kênh (lấy từ bảng phân loại của Sổ Thuế). Chỉ hiển thị:
+// tiền mặt nằm ở két, không cộng vào số dư ví hay dự báo 14 ngày.
+function renderRevenueByChannelCard() {
+  const t = appState.taxCashflow;
+  const today = appState.taxSummary?.today;
+  if (!t || !today) return "";
+  const ym = today.slice(0, 7);
+  const rows = t.rows.filter((r) => r.date.startsWith(ym) && (r.group === "Doanh thu" || r.group === "Giảm trừ doanh thu"));
+  if (!rows.length) return "";
+  const by = {};
+  rows.forEach((r) => (by[r.channel] = (by[r.channel] || 0) + r.amount));
+  const items = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  const total = items.reduce((a, [, v]) => a + v, 0);
+  const max = Math.max(1, ...items.map(([, v]) => Math.abs(v)));
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">📈 Doanh thu T${Number(ym.slice(5))}</h3>
+        <strong>${fmtVnd(total)}</strong>
+      </div>
+      ${items.map(([ch, v]) => `
+        <div style="margin:6px 0">
+          <div class="row-between" style="font-size:12.5px"><span>${esc(ch)}</span><strong>${fmtVnd(v)}</strong></div>
+          <div style="height:6px;background:#eef0f4;border-radius:999px;overflow:hidden;margin-top:3px"><div style="height:100%;width:${Math.round((Math.abs(v) / max) * 100)}%;background:${ch === "Tiền mặt" ? "var(--amber)" : "var(--momo-magenta)"}"></div></div>
+        </div>`).join("")}
+      <div class="muted-sm" style="margin-top:6px">Tiền mặt ở két, không tính vào số dư ví. <a href="#" onclick="switchOwnerTab('tax');return false">Sổ Thuế →</a></div>
+    </div>`;
+}
+
+function renderCashflowGroupsCard() {
+  const t = appState.taxCashflow;
+  if (!t || !t.groups.length) return "";
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🗂️ Phân loại dòng tiền ${t.year}</h3>
+        <button class="btn-outline-sm" type="button" onclick="exportTaxCsv()">⬇ Xuất bảng CSV</button>
+      </div>
+      <div class="muted-sm" style="margin-bottom:6px">File CSV có từng bút: kênh, có tính thuế không, lý do, chứng từ.</div>
+      <div class="formula-box">
+        ${t.groups.map((g) => `<div class="formula-row"><span>${esc(g.group)} <span class="muted-sm">(${g.count} bút)</span></span><strong style="color:${g.amount < 0 ? "var(--crimson)" : "inherit"}">${g.amount < 0 ? "−" : ""}${fmtVnd(Math.abs(g.amount))}</strong></div>`).join("")}
+      </div>
+    </div>`;
+}
+
+// Ngưỡng 1 tỷ hiển thị như thanh "usage": đã dùng (đậm) + dự kiến đến cuối năm (nhạt) + bao giờ chạm ngưỡng.
+// Đính chứng từ (ảnh/PDF ≤ 3 MB) vào khoản chi; gửi base64 trong JSON.
+async function uploadTaxDoc(entryId, input) {
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  if (file.size > 3 * 1024 * 1024) return showToast("Tệp tối đa 3 MB.");
+  const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+  const { ok, data } = await apiRequest(`/api/v1/tax/expenses/${entryId}/documents`, {
+    method: "POST",
+    body: JSON.stringify({ filename: file.name, content_type: file.type, data_base64: String(dataUrl).split(",")[1] || "" }),
+  });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa đính được chứng từ.");
+  appState.taxSummary = data.summary;
+  showToast(data.entry_tax_doc_status === "tax_eligible" ? "Đã đính chứng từ: khoản chi chuyển sang hợp lệ." : "Đã đính chứng từ. Chi tiền mặt ≥ 5tr vẫn cần chuyển khoản để tính chi phí hợp lệ.");
+  await loadTaxSummary();
+  renderOwnerPhone();
+}
+
+async function openTaxDoc(docId) {
+  const res = await fetch(`/api/v1/tax/documents/${docId}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) return showToast("Không mở được chứng từ.");
+  const url = URL.createObjectURL(await res.blob());
+  window.open(url, "_blank", "noopener");
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// Khai doanh thu tiền mặt (ngoài ví) vào sổ: dùng ô ghi nhanh của Moni, kênh tiền mặt.
+async function declareCashRevenue(evt) {
+  evt.preventDefault();
+  const amount = Number(String(document.getElementById("cashDeclAmt").value).replace(/[^0-9]/g, "")) || 0;
+  const desc = (document.getElementById("cashDeclNote").value || "").replace(/[0-9]/g, "").trim().slice(0, 120);
+  if (amount <= 0) return showToast("Nhập số tiền mặt đã bán.");
+  const { ok, data } = await apiRequest("/api/v1/copilot/quick-cash", {
+    method: "POST",
+    body: JSON.stringify({ utterance: `Bán tiền mặt ${amount}${desc ? " · " + desc : ""}`, channel: "cash" }),
+  });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa ghi được.");
+  showToast(`Đã ghi ${fmtVnd(amount)} doanh thu tiền mặt (tự khai) vào sổ.`);
+  await loadTaxSummary();
+  renderOwnerPhone();
+}
+
+function renderOutsideRevenueCard(tx) {
+  const opening = renderOpeningRevenueCard(tx);
+  const openingTotal = tx.self_declared_revenue || 0;
+  return `
+    <div class="card">
+      <h3 class="card-h">💵 Doanh thu ngoài app</h3>
+      <div class="muted-sm" style="margin:2px 0 8px">Tiền mặt và sổ giấy không đi qua ví. Khai vào đây để ngưỡng tính đủ.</div>
+      <details class="more action">
+        <summary>Khai tiền mặt hôm nay</summary>
+        ${renderCashDeclareForm()}
+      </details>
+      ${opening ? `<details class="more action" ${tx.regime_code === "no_data" || appState.taxOpeningOpen ? "open" : ""}>
+        <summary>Tháng trước khi dùng Moni${openingTotal ? ` · đã khai ${fmtShort(openingTotal)}` : ""}</summary>
+        ${opening}
+      </details>` : ""}
+    </div>`;
+}
+
+function renderCashDeclareForm() {
+  return `
+      <form onsubmit="declareCashRevenue(event)" style="margin-top:8px">
+        <div class="row-2">
+          <div class="field" style="margin-bottom:6px"><label for="cashDeclAmt">Số tiền (đ)</label><input id="cashDeclAmt" class="input" inputmode="numeric" placeholder="VD: 1800000" /></div>
+          <div class="field" style="margin-bottom:6px"><label for="cashDeclNote">Mô tả</label><input id="cashDeclNote" class="input" maxlength="120" placeholder="VD: bán lẻ buổi sáng" /></div>
+        </div>
+        <button class="btn-sm-momo" type="submit">Ghi doanh thu tiền mặt</button>
+        <div class="muted-sm">Ghi nhãn tiền mặt, tự khai; không làm đổi số dư ví.</div>
+      </form>`;
+}
+
+function renderThresholdUsage(tx, color) {
+  const u = tx.threshold_usage;
+  if (!u) return "";
+  const used = Math.min(100, u.used_pct || 0);
+  const proj = Math.min(100, Math.max(used, u.projected_pct || 0));
+  const d = (iso) => (iso ? iso.split("-").reverse().join("/") : "");
+  let line;
+  if (u.status === "passed") line = `Đã vượt ngưỡng${u.passed_on ? " từ " + d(u.passed_on) : ""}`;
+  else if (u.status === "will_pass") line = `Dự kiến chạm ngưỡng <strong>${d(u.eta_date)}</strong> · còn ${u.days_left} ngày`;
+  else if (u.status === "no_data") line = "Chưa có dữ liệu để dự đoán";
+  else line = `Còn ${fmtShort(u.remaining)} · năm nay dự kiến chưa vượt`;
+  const missing = tx.projection?.missing_months || [];
+  return `
+    <div class="usage">
+      <div class="usage-top">
+        <div><span class="usage-pct">${String(u.used_pct).replace(".", ",")}%</span><span class="usage-of">đã dùng</span></div>
+        <span class="muted-sm" style="margin:0">Làm mới ${d(u.resets_on)}</span>
+      </div>
+      <div class="usage-bar" role="progressbar" aria-label="Đã dùng ngưỡng doanh thu" aria-valuenow="${u.used_pct}" aria-valuemin="0" aria-valuemax="100">
+        <div class="usage-proj" style="width:${proj}%;background:${color}" title="Dự kiến cuối năm ${u.projected_pct}%"></div>
+        <div class="usage-used" style="width:${used}%;background:${color}" title="Đã dùng ${u.used_pct}%"></div>
+      </div>
+      <div class="usage-line">${line}</div>
+      ${missing.length ? `<div class="muted-sm" style="margin:4px 0 0">Chưa gồm tháng ${missing[0]}–${missing.at(-1)}: khai ở mục "Doanh thu ngoài app" để đủ năm.</div>` : ""}
+    </div>`;
+}
+
+function taxProjectionText(tx) {
+  const p = tx.projection || {};
+  if (p.method === "ytd_plus_run_rate") return `Cách ước tính: doanh thu từ đầu năm (gồm phần tự khai) + trung bình ${fmtVnd(p.daily_run_rate)}/ngày × số ngày còn lại trong năm.`;
+  if (p.method === "calendar_run_rate_90d") return `Cách ước tính: trung bình ${fmtVnd(p.daily_run_rate)}/ngày trong ${p.window_days} ngày gần nhất (tính cả ngày không bán) × 365. Khai doanh thu các tháng trước để ước tính sát hơn.`;
+  if (p.method === "opening_monthly_avg") return `Cách ước tính: chưa có giao dịch trong app; các tháng còn lại tính bằng trung bình ${fmtVnd(p.monthly_avg)}/tháng của doanh thu tự khai.`;
+  return "Quán chưa có giao dịch trong Moni. Bán hàng qua QR hoặc khai doanh thu các tháng trước; Moni không đoán bằng số mặc định.";
+}
+
+function renderTaxEntries(entries) {
+  return entries.slice().reverse().slice(0, 30)
+    .map((e) => `<div class="row-between muted-sm" style="margin:2px 0"><span>${esc(e.date.split("-").reverse().join("/"))} · ${esc(e.note || e.category)}</span><strong>${fmtVnd(e.amount)}</strong></div>`)
+    .join("") + (entries.length > 30 ? `<div class="muted-sm">… và ${entries.length - 30} bút khác</div>` : "");
+}
+
+function renderTaxSourcesCard(tx) {
+  const open = appState.taxOpenSource;
+  const srcs = tx.revenue_sources || [];
+  const rows = srcs.map((s) => `
+    <div class="list-item">
+      <button type="button" class="row-between" style="width:100%;background:none;border:0;padding:0;cursor:pointer;text-align:left;font:inherit" onclick="toggleTaxSource('${esc(s.code)}')" aria-expanded="${open === s.code}">
+        <span style="font-size:12.5px">${esc(s.label)}${s.self_declared ? ` <span class="badge badge-warn">tự khai</span>` : ""} <span class="muted-sm">· ${s.entries.length} ${s.self_declared ? "tháng" : "bút"} ${open === s.code ? "▴" : "▾"}</span></span>
+        <strong>${fmtVnd(s.amount)}</strong>
+      </button>
+      ${open === s.code ? `<div style="margin-top:6px">${renderTaxEntries(s.entries)}</div>` : ""}
+    </div>`).join("");
+  const q = tx.quarters || [];
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🔎 Doanh thu ${tx.year} lấy từ đâu</h3>
+        <strong>${fmtVnd(tx.revenue_ytd)}</strong>
+      </div>
+      <div class="muted-sm" style="margin-bottom:6px">Bấm từng nguồn để xem bút gốc. Mỗi khoản tính một lần, lúc tiền về.</div>
+      ${rows || `<div class="muted-sm">Chưa có doanh thu trong năm.</div>`}
+      ${tx.linked_refunds_total ? `<div class="row-between muted-sm" style="margin-top:6px"><span>Trừ hoàn tiền có đơn gốc (${(tx.refund_entries || []).length} bút)</span><strong style="color:var(--crimson)">−${fmtVnd(tx.linked_refunds_total)}</strong></div>` : ""}
+      <div class="kpi-3" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px">${q.map((x) => `<div class="formula-box" style="padding:8px"><div class="muted-sm" style="margin:0;font-size:10.5px">Quý ${x.quarter}</div><strong>${fmtShort(x.revenue)}</strong></div>`).join("")}</div>
+    </div>`;
+}
+
+function renderOpeningRevenueCard(tx) {
+  const p = tx.projection || {};
+  const asOfMonth = Number(String(tx.today).slice(5, 7));
+  const firstAppMonth = p.data_since && p.data_since.startsWith(String(tx.year)) ? Number(p.data_since.slice(5, 7)) : asOfMonth + 1;
+  const months = Array.from({ length: Math.max(0, firstAppMonth - 1) }, (_, i) => i + 1);
+  if (!months.length) return "";
+  const existing = {};
+  ((tx.revenue_sources || []).find((x) => x.code === "opening")?.entries || []).forEach((e) => (existing[Number(e.date.slice(5, 7))] = e.amount));
+  return `
+    <form onsubmit="saveOpeningRevenue(event)" style="margin-top:8px">
+      <div class="month-grid">${months.map((m) => `<div class="field" style="margin:0"><label for="om${m}">T${m}</label><input id="om${m}" class="input" inputmode="numeric" data-open-month="${m}" placeholder="0" value="${existing[m] ? Math.round(existing[m]) : ""}" /></div>`).join("")}</div>
+      <button class="btn-sm-momo" type="submit" style="margin-top:8px">Lưu doanh thu tự khai</button>
+      <div class="muted-sm">Ghi nhãn "tự khai", không vào sổ quỹ hay dòng tiền.</div>
+    </form>`;
+}
+
 function renderTaxTab(cfo) {
   const tx = appState.taxSummary;
   if (!tx) {
@@ -1538,12 +1781,13 @@ function renderTaxTab(cfo) {
   const annEst = Number(tx.annualized_revenue_est || 0);
   const pct = Math.min(100, Math.max(0, Number(tx.threshold_pct || 0)));
   const isExempt = tx.regime_code === "exempt_under_1b";
+  const noData = tx.regime_code === "no_data";
   const excl = tx.excluded_inflows || {};
   const aud = tx.expense_audit || {};
   const flagged = aud.flagged_expenses || [];
   const filings = tx.filings || [];
 
-  const barColor = isExempt ? "var(--emerald)" : tx.regime_code === "direct_revenue_1b_3b" ? "var(--amber)" : "var(--crimson)";
+  const barColor = tx.regime_code === "no_data" ? "var(--muted)" : isExempt ? "var(--emerald)" : tx.regime_code === "direct_revenue_1b_3b" ? "var(--amber)" : "var(--crimson)";
   const exclTotal = Number(excl.total_excluded || 0);
 
   const flaggedHtml = flagged.length
@@ -1553,6 +1797,10 @@ function renderTaxTab(cfo) {
           <div class="alert-clean warn" style="margin-top:8px">
             <div class="alert-clean-title">${esc(ex.counterparty)} · ${fmtVnd(ex.amount)}</div>
             <div class="muted-sm" style="margin:2px 0">${esc(ex.entry_date)} · ${esc(ex.reason)}</div>
+            <div class="row-between" style="margin-top:6px;gap:6px;flex-wrap:wrap">
+              <span class="muted-sm" style="margin:0">${(ex.documents || []).length ? (ex.documents || []).map((d) => `<button type="button" class="btn-outline-sm" style="margin:2px 4px 0 0" onclick="openTaxDoc(${d.id})">📎 ${esc(d.filename)}</button>`).join("") : "Chưa có chứng từ"}</span>
+              <label class="btn-sm-momo" style="cursor:pointer">📷 Đính chứng từ<input type="file" accept="image/jpeg,image/png,application/pdf" hidden onchange="uploadTaxDoc(${ex.id}, this)"/></label>
+            </div>
           </div>
         `
         )
@@ -1579,34 +1827,42 @@ function renderTaxTab(cfo) {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">📊 Thước đo Ngưỡng 1 tỷ (NĐ 68 &amp; NĐ 141)</h3>
+        <h3 class="card-h">📊 Ngưỡng 1 tỷ · ${tx.year}</h3>
         <div style="display:flex;gap:6px;align-items:center">
           <button class="btn-outline-sm" type="button" onclick="askMoniWithContext('Kiểm tra ngưỡng thuế 1 tỷ, khoản chi tiền mặt trên 5 triệu và hạn nộp kỳ này', {current_tab:'tax'})">✨ Hỏi Moni</button>
-          <span class="badge ${isExempt ? "badge-ok" : "badge-warn"}">${pct}% ngưỡng</span>
+          <span class="badge ${noData ? "badge-pink" : isExempt ? "badge-ok" : "badge-warn"}">${noData ? "Chưa có dữ liệu" : isExempt ? "Miễn thuế" : tx.regime_code === "income_method_over_3b" ? "Trên 3 tỷ" : "Phải kê khai"}</span>
         </div>
       </div>
-      <div style="font-size:20px;font-weight:800;color:${barColor};margin-bottom:4px">${fmtVnd(annEst)} <span style="font-size:12px;font-weight:500;color:var(--muted)">/ ${fmtShort(threshold)}/năm</span></div>
-      <div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:6px 0 8px">
-        <div style="width:${pct}%;height:100%;background:${barColor};border-radius:999px;transition:width 0.3s"></div>
-      </div>
-      <div class="callout ${isExempt ? "callout-ok" : "callout-warn"}" style="margin-bottom:8px">
+      ${renderThresholdUsage(tx, barColor)}
+      <div class="kv-line"><span>Ước tính cả năm</span><strong>${fmtVnd(annEst)}</strong></div>
+      <div class="kv-line"><span>Hạn kê khai ${esc(tx.current_period)}</span><strong>${esc(tx.filing_deadline.split("-").reverse().join("/"))}</strong></div>
+      <details class="more">
+        <summary>Cách tính và căn cứ</summary>
+      <div class="callout ${noData ? "callout-blue" : isExempt ? "callout-ok" : "callout-warn"}" style="margin-bottom:8px">
         <strong>${esc(tx.regime_label)}</strong><br/>
         <span style="font-size:11.5px">Ngành ${esc(tx.industry_label)} · Hạn kê khai kỳ ${esc(tx.current_period)}: <strong>${esc(tx.filing_deadline.split("-").reverse().join("/"))}</strong></span>
       </div>
       <div class="formula-box">
         <div class="formula-row"><span>Doanh thu bán hàng ghi nhận (${tx.observed_days} ngày)</span><strong>${fmtVnd(tx.gross_sales_observed)}</strong></div>
         <div class="formula-row"><span>− Hàng hoàn có gắn đơn gốc (giảm trừ)</span><span style="color:var(--emerald)">-${fmtVnd(tx.linked_refunds_total)}</span></div>
-        <div class="formula-row"><span>Doanh thu thuần làm căn cứ ước tính năm</span><strong>${fmtVnd(tx.taxable_revenue_observed)}</strong></div>
+        <div class="formula-row"><span>Doanh thu thuần ghi nhận trong app</span><strong>${fmtVnd(tx.taxable_revenue_observed)}</strong></div>
+        ${tx.self_declared_revenue ? `<div class="formula-row"><span>+ Tự khai các tháng trước khi dùng Moni</span><strong>${fmtVnd(tx.self_declared_revenue)}</strong></div>` : ""}
         <div class="formula-row" style="border-top:1px dashed #e2e8f0;padding-top:6px;margin-top:4px">
           <span>Đã tự loại khỏi doanh thu tính thuế (Cọc khách / COD chờ / Tiền cá nhân)</span>
           <strong style="color:var(--emerald)">${fmtVnd(exclTotal)}</strong>
         </div>
       </div>
+      <div class="muted-sm" style="margin-top:6px">${taxProjectionText(tx)}${tx.estimate_verified ? "" : " Thuế là <b>ước tính</b> theo cấu hình, chưa đối chiếu văn bản gốc."}</div>
+      </details>
     </div>
+
+    ${renderOutsideRevenueCard(tx)}
+    ${renderTaxSourcesCard(tx)}
+    ${renderCashflowGroupsCard()}
 
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">🧾 Soi chứng từ chi phí (NĐ 68 · Tiền mặt ≥ 5tr)</h3>
+        <h3 class="card-h">🧾 Chứng từ chi phí</h3>
         <span class="badge ${(aud.cash_over_5m_count || 0) + (aud.missing_doc_count || 0) > 0 ? "badge-warn" : "badge-ok"}">${(aud.cash_over_5m_count || 0) + (aud.missing_doc_count || 0)} lưu ý</span>
       </div>
       <div class="formula-box">
@@ -1623,12 +1879,15 @@ function renderTaxTab(cfo) {
         <span class="badge badge-pink">${isExempt ? "0đ thuế" : fmtShort(tx.est_quarter_total_tax)}</span>
       </div>
       <div class="muted-sm">Mức thuế ước tính quý: GTGT <strong>${fmtVnd(tx.est_quarter_vat)}</strong> (${(Number(tx.vat_rate || 0) * 100).toFixed(1)}%) + TNCN <strong>${fmtVnd(tx.est_quarter_pit)}</strong> (${(Number(tx.pit_rate || 0) * 100).toFixed(1)}%).</div>
+      <details class="more action">
+        <summary>Lập nháp tờ khai kỳ ${esc(tx.current_period)}</summary>
       <div class="row-2" style="margin-top:8px">
         <div class="field"><label>Kỳ kê khai</label><input id="taxPeriodInput" class="input" value="${esc(tx.current_period)}"/></div>
         <div class="field"><label>Doanh thu kê khai quý (đ)</label><input id="taxRevInput" type="number" class="input" value="${Math.round(tx.quarter_est_revenue || 0)}"/></div>
       </div>
       <div class="field"><label>Ghi chú tờ khai</label><input id="taxNoteInput" class="input" value="Nháp tờ khai 01/CNKD đối chiếu sổ CFO Moni"/></div>
       <button class="btn-momo btn-full" type="button" onclick="submitTaxFilingDraft()">Lưu nháp tờ khai 01/CNKD</button>
+      </details>
       <div style="margin-top:10px">
         <strong style="font-size:12.5px">Lịch sử nháp đã lưu (${filings.length})</strong>
         <div style="margin-top:6px">${filingsHtml}</div>
@@ -1778,7 +2037,7 @@ function renderMoniChatPanel(cfo) {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">💬 Hội thoại cùng Moni AI</h3>
+        <h3 class="card-h">✨ Hội thoại cùng Moni AI</h3>
         <button class="btn-outline-sm" type="button" onclick="startNewMoniConversation()">+ Mới</button>
       </div>
       <div class="row-between" style="gap:6px;margin-bottom:6px">${convSelectHtml}</div>
@@ -1800,7 +2059,7 @@ function renderCopilotTab(cfo) {
   const sub = appState.moniSubTab || "chat";
   const subTabsHtml = `
     <div class="moni-subtabs">
-      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">💬 Hội thoại Moni</button>
+      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">✨ Hội thoại Moni</button>
       <button class="moni-subtab-btn ${sub === "planner" ? "active" : ""}" type="button" onclick="appState.moniSubTab='planner';renderOwnerPhone()">📊 Kế hoạch CFO</button>
     </div>
   `;
@@ -1828,7 +2087,7 @@ function renderCopilotTab(cfo) {
         <div class="row-between" style="margin-bottom:6px">
           <h3 class="card-h">💡 Phân tích từ Moni CFO</h3>
           <span class="badge ${res.engine_mode === "qwen_structured" || res.engine_mode === "gemini_structured" ? "badge-ok" : "badge-pink"}">
-            ${res.engine_mode === "gemini_structured" ? "✨ Gemini Structured" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
+            ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" ? "✨ Gemini Structured" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
           </span>
         </div>
         <div class="callout callout-blue" style="margin-bottom:6px">
@@ -1859,7 +2118,7 @@ function renderCopilotTab(cfo) {
             .join("");
 
           return `
-            <div class="card" style="border-color:${solved ? "#a7f3d0" : "#fde68a"}">
+            <div class="card" style="border-color:${solved ? "var(--ok-line)" : "#fde68a"}">
               <div class="row-between" style="margin-bottom:4px">
                 <h3 class="card-h">${esc(opt.title)}</h3>
                 <span class="badge ${solved ? "badge-ok" : "badge-warn"}">
@@ -1892,6 +2151,7 @@ function renderCopilotTab(cfo) {
       ${alertStrip}
       <div class="muted-sm">${esc(statusNote || "Hỏi theo tình huống kinh doanh thật — hệ thống tự lập phương án và chạy mô phỏng lại để kiểm chứng.")}</div>
       <div class="quick-chips" style="margin:8px 0 10px">
+        <button class="qchip" type="button" onclick="askCopilotPlanner('Năm nay quán có phải đóng thuế không, bao giờ chạm ngưỡng 1 tỷ?')">🧾 Thuế năm nay?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Tuần tới trả lương thì còn đủ tiền nhập hàng không?')">💼 Lương &amp; nhập hàng?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Lập phương án xử lý thiếu hụt dòng tiền 14 ngày tới và xếp thứ tự ưu tiên')">🛟 Gỡ thiếu hụt 14 ngày</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Nên thu nợ khách hay thương lượng giãn hóa đơn nào trước?')">⚖️ So sánh phương án</button>
@@ -1918,6 +2178,12 @@ function renderCopilotTab(cfo) {
       </div>
     </div>
   `;
+}
+
+// "Nguyễn Thu Thảo (F&B)" -> "Thảo": tên gọi ở header, bỏ phần ghi chú trong ngoặc.
+function personFirstName(full) {
+  const clean = String(full || "").replace(/\s*\([^)]*\)\s*/g, " ").trim();
+  return clean.split(/\s+/).pop() || "";
 }
 
 function renderOwnerPhone() {
@@ -2044,6 +2310,7 @@ function renderOwnerPhone() {
         </div>
 
         ${renderIndustrySpecialCards(cfo)}
+        ${renderRevenueByChannelCard()}
         ${renderPayablesAndDebtsSection(cfo)}
 
         <div class="card">
@@ -2099,18 +2366,22 @@ function renderOwnerPhone() {
   document.getElementById("phoneViewport").innerHTML = `
     <div class="momo-curved-head">
       <div class="row-between">
-        <div>
-          <div style="font-size:11px;opacity:0.88">${esc(profileLabel)} · ${esc(user.full_name)}</div>
-          <div style="font-size:16px;font-weight:800;margin-top:2px">${esc(shopName)}</div>
+        <div style="display:flex;gap:10px;align-items:center;min-width:0">
+          <div class="head-avatar" aria-hidden="true">${esc(personFirstName(user.full_name).charAt(0).toUpperCase() || "?")}</div>
+          <div style="min-width:0">
+            <div class="head-hello">Xin chào, ${esc(personFirstName(user.full_name))}</div>
+            <div class="head-shop">${esc(shopName)}</div>
+          </div>
         </div>
-        <div style="display:flex;gap:5px;align-items:center">
+        <div style="display:flex;gap:5px;align-items:center;flex:none">
           ${resetBtn}
           ${staffSwitchBtn}
-          <button class="head-logout" type="button" onclick="logout()">Thoát</button>
+          <button class="head-logout" type="button" onclick="logout()" aria-label="Đăng xuất">${MoniIcons.svg("logout")}</button>
         </div>
       </div>
+      ${syncBar}
     </div>
-    <div class="phone-body">${syncBar}${bodyHtml}</div>
+    <div class="phone-body">${bodyHtml}</div>
   `;
 
   if (tab === "safety" && appState.safetySubTab === "inbox" && appState.showManualCheck && appState.vendorCheckDraft) {
@@ -3685,22 +3956,25 @@ function renderStaffPhone() {
   document.getElementById("phoneViewport").innerHTML = `
     <div class="momo-curved-head staff-theme">
       <div class="row-between">
-        <div>
-          <div style="font-size:11px;opacity:0.88">Quầy Thu Ngân · ${esc(user.full_name)}</div>
-          <div style="font-size:16px;font-weight:800;margin-top:2px">${esc(shift?.merchant?.name || user.merchant_name || "Cửa hàng")}</div>
+        <div style="display:flex;gap:10px;align-items:center;min-width:0">
+          <div class="head-avatar" aria-hidden="true">${esc(personFirstName(user.full_name).charAt(0).toUpperCase() || "?")}</div>
+          <div style="min-width:0">
+            <div class="head-hello">Quầy thu ngân · ${esc(personFirstName(user.full_name))}</div>
+            <div class="head-shop">${esc(shift?.merchant?.name || user.merchant_name || "Cửa hàng")}</div>
+          </div>
         </div>
-        <button class="head-logout" type="button" onclick="logout()">Thoát</button>
+        <button class="head-logout" type="button" onclick="logout()" aria-label="Đăng xuất">${MoniIcons.svg("logout")}</button>
       </div>
     </div>
     <div class="phone-body">
-      <div class="card" style="border-color:${locked ? "#fecaca" : "#a7f3d0"};background:${locked ? "#fef2f2" : "#ecfdf5"}">
+      <div class="card" style="border-color:${locked ? "#fecaca" : "var(--ok-line)"};background:${locked ? "#fef2f2" : "var(--ok-bg)"}">
         <div class="row-between">
-          <strong style="font-size:12.5px;color:${locked ? "#991b1b" : "#065f46"}">
+          <strong style="font-size:12.5px;color:${locked ? "#991b1b" : "var(--ok-ink)"}">
             ${locked ? "Chủ quán đang khóa hoàn tiền tại quầy" : "Quầy thu ngân đang hoạt động"}
           </strong>
           <span class="badge ${locked ? "badge-danger" : "badge-ok"}">${sum.orders_count} đơn ca</span>
         </div>
-        <div class="muted-sm" style="margin-bottom:0;color:${locked ? "#7f1d1d" : "#047857"}">
+        <div class="muted-sm" style="margin-bottom:0;color:${locked ? "#7f1d1d" : "var(--emerald)"}">
           Thu QR: <strong>${fmtShort(sum.qr_total)}</strong> · Tiền mặt: <strong>${fmtShort(sum.cash_total)}</strong> · Đã hoàn: <strong>${fmtShort(sum.refund_total)}</strong>
         </div>
       </div>
@@ -4054,13 +4328,16 @@ function renderConsumerPhone() {
   document.getElementById("phoneViewport").innerHTML = `
     <div class="momo-curved-head">
       <div class="row-between">
-        <div>
-          <div style="font-size:11px;opacity:0.88">Ví MoMo Cá Nhân · Khách hàng</div>
-          <div style="font-size:16px;font-weight:800;margin-top:2px">${esc(user.full_name)}</div>
+        <div style="display:flex;gap:10px;align-items:center;min-width:0">
+          <div class="head-avatar" aria-hidden="true">${esc(personFirstName(user.full_name).charAt(0).toUpperCase() || "?")}</div>
+          <div style="min-width:0">
+            <div class="head-hello">Ví cá nhân (giả lập) · Khách hàng</div>
+            <div class="head-shop">Xin chào, ${esc(personFirstName(user.full_name))}</div>
+          </div>
         </div>
-        <div style="display:flex;gap:5px;align-items:center">
-          ${appState.demoResetEnabled ? `<button class="head-logout" type="button" onclick="resetDemoDataAction(null)" title="Khôi phục dữ liệu mẫu ban đầu">↺ Reset mẫu</button>` : ""}
-          <button class="head-logout" type="button" onclick="logout()">Thoát</button>
+        <div style="display:flex;gap:5px;align-items:center;flex:none">
+          ${appState.demoResetEnabled ? `<button class="head-logout" type="button" onclick="resetDemoDataAction(null)" title="Khôi phục dữ liệu mẫu ban đầu" aria-label="Khôi phục dữ liệu mẫu">↺</button>` : ""}
+          <button class="head-logout" type="button" onclick="logout()" aria-label="Đăng xuất">${MoniIcons.svg("logout")}</button>
         </div>
       </div>
     </div>
