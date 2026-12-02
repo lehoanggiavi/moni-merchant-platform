@@ -1990,6 +1990,12 @@ function renderCopilotTab(cfo) {
   `;
 }
 
+// "Nguyễn Thu Thảo (F&B)" -> "Thảo": tên gọi ở header, bỏ phần ghi chú trong ngoặc.
+function personFirstName(full) {
+  const clean = String(full || "").replace(/\s*\([^)]*\)\s*/g, " ").trim();
+  return clean.split(/\s+/).pop() || "";
+}
+
 function renderOwnerPhone() {
   const user = appState.user;
   const cfo = appState.cfo;
@@ -2170,18 +2176,22 @@ function renderOwnerPhone() {
   document.getElementById("phoneViewport").innerHTML = `
     <div class="momo-curved-head">
       <div class="row-between">
-        <div>
-          <div style="font-size:11px;opacity:0.88">${esc(profileLabel)} · ${esc(user.full_name)}</div>
-          <div style="font-size:16px;font-weight:800;margin-top:2px">${esc(shopName)}</div>
+        <div style="display:flex;gap:10px;align-items:center;min-width:0">
+          <div class="head-avatar" aria-hidden="true">${esc(personFirstName(user.full_name).charAt(0).toUpperCase() || "?")}</div>
+          <div style="min-width:0">
+            <div class="head-hello">Xin chào, ${esc(personFirstName(user.full_name))}</div>
+            <div class="head-shop">${esc(shopName)}</div>
+          </div>
         </div>
-        <div style="display:flex;gap:5px;align-items:center">
+        <div style="display:flex;gap:5px;align-items:center;flex:none">
           ${resetBtn}
           ${staffSwitchBtn}
-          <button class="head-logout" type="button" onclick="logout()">Thoát</button>
+          <button class="head-logout" type="button" onclick="logout()" aria-label="Đăng xuất">${MoniIcons.svg("logout")}</button>
         </div>
       </div>
+      ${syncBar}
     </div>
-    <div class="phone-body">${syncBar}${bodyHtml}</div>
+    <div class="phone-body">${bodyHtml}</div>
   `;
 
   if (tab === "safety" && appState.safetySubTab === "inbox" && appState.showManualCheck && appState.vendorCheckDraft) {
@@ -3640,11 +3650,14 @@ function renderStaffPhone() {
   document.getElementById("phoneViewport").innerHTML = `
     <div class="momo-curved-head staff-theme">
       <div class="row-between">
-        <div>
-          <div style="font-size:11px;opacity:0.88">Quầy Thu Ngân · ${esc(user.full_name)}</div>
-          <div style="font-size:16px;font-weight:800;margin-top:2px">${esc(shift?.merchant?.name || user.merchant_name || "Cửa hàng")}</div>
+        <div style="display:flex;gap:10px;align-items:center;min-width:0">
+          <div class="head-avatar" aria-hidden="true">${esc(personFirstName(user.full_name).charAt(0).toUpperCase() || "?")}</div>
+          <div style="min-width:0">
+            <div class="head-hello">Quầy thu ngân · ${esc(personFirstName(user.full_name))}</div>
+            <div class="head-shop">${esc(shift?.merchant?.name || user.merchant_name || "Cửa hàng")}</div>
+          </div>
         </div>
-        <button class="head-logout" type="button" onclick="logout()">Thoát</button>
+        <button class="head-logout" type="button" onclick="logout()" aria-label="Đăng xuất">${MoniIcons.svg("logout")}</button>
       </div>
     </div>
     <div class="phone-body">
@@ -4009,13 +4022,16 @@ function renderConsumerPhone() {
   document.getElementById("phoneViewport").innerHTML = `
     <div class="momo-curved-head">
       <div class="row-between">
-        <div>
-          <div style="font-size:11px;opacity:0.88">Ví MoMo Cá Nhân · Khách hàng</div>
-          <div style="font-size:16px;font-weight:800;margin-top:2px">${esc(user.full_name)}</div>
+        <div style="display:flex;gap:10px;align-items:center;min-width:0">
+          <div class="head-avatar" aria-hidden="true">${esc(personFirstName(user.full_name).charAt(0).toUpperCase() || "?")}</div>
+          <div style="min-width:0">
+            <div class="head-hello">Ví cá nhân (giả lập) · Khách hàng</div>
+            <div class="head-shop">Xin chào, ${esc(personFirstName(user.full_name))}</div>
+          </div>
         </div>
-        <div style="display:flex;gap:5px;align-items:center">
-          ${appState.demoResetEnabled ? `<button class="head-logout" type="button" onclick="resetDemoDataAction(null)" title="Khôi phục dữ liệu mẫu ban đầu">↺ Reset mẫu</button>` : ""}
-          <button class="head-logout" type="button" onclick="logout()">Thoát</button>
+        <div style="display:flex;gap:5px;align-items:center;flex:none">
+          ${appState.demoResetEnabled ? `<button class="head-logout" type="button" onclick="resetDemoDataAction(null)" title="Khôi phục dữ liệu mẫu ban đầu" aria-label="Khôi phục dữ liệu mẫu">↺</button>` : ""}
+          <button class="head-logout" type="button" onclick="logout()" aria-label="Đăng xuất">${MoniIcons.svg("logout")}</button>
         </div>
       </div>
     </div>
