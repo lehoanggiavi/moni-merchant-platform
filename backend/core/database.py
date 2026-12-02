@@ -33,6 +33,7 @@ def reconfigure_database(db_url: str) -> None:
 def init_database() -> None:
     """Create all declared tables and apply safe column additions for existing SQLite DBs."""
     from backend.models import entities  # noqa: F401
+    from backend.models import tax  # noqa: F401  (doanh thu tự khai cho Sổ Thuế)
 
     Base.metadata.create_all(bind=engine)
     if str(engine.url).startswith("sqlite"):

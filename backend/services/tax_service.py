@@ -6,10 +6,12 @@ import json
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
-from backend.models.entities import LedgerEntry, Merchant, TaxFiling, User
+from backend.models.entities import CodBatch, LedgerEntry, Merchant, TaxFiling, User
+from backend.models.tax import TaxOpeningRevenue
 from backend.schemas.tax import TaxFilingCreateRequest
 from backend.services.audit_service import write_audit_log
 
@@ -85,9 +87,140 @@ def _serialize_filing(f: TaxFiling) -> Dict[str, Any]:
     }
 
 
-def get_tax_summary(db: Session, merchant: Merchant) -> Dict[str, Any]:
+# ============================================================== Bóc tách doanh thu
+# Mỗi khoản doanh thu tính MỘT lần, lúc tiền về: bán chịu tính khi khách trả nợ (debt_collection),
+# tiền cọc tính khi dịch vụ hoàn tất (service_completed), COD tính doanh thu gộp của lô đã đối soát.
+REVENUE_SOURCES: Dict[str, str] = {
+    "pos_sale": "Bán hàng tại quầy (QR, tiền mặt, POS)",
+    "consumer_qr": "Khách quét QR MoMo",
+    "debt_collection": "Thu nợ bán chịu (tính lúc tiền về)",
+    "service_completed": "Dịch vụ hoàn tất (chuyển từ tiền cọc)",
+    "cod_gross": "Đơn COD đã đối soát (doanh thu gộp trước phí sàn)",
+    "opening": "Tự khai: doanh thu trước khi dùng Moni (sổ giấy)",
+    "other_sales": "Doanh thu khác",
+}
+EXCLUDED_LABELS = {
+    "customer_deposit": "Tiền cọc khách đang giữ (chưa làm dịch vụ)",
+    "loan_in": "Khoản vay / ứng vốn",
+}
+NON_REVENUE_REFUND_CATEGORIES = {"deposit_refund"}  # hoàn cọc: cọc chưa từng là doanh thu nên không trừ
+
+
+def _entry_out(e: LedgerEntry) -> Dict[str, Any]:
+    return {"id": e.id, "date": e.entry_date, "amount": float(e.amount), "channel": e.channel,
+            "category": e.category, "note": e.note}
+
+
+def _is_linked_revenue_refund(e: LedgerEntry) -> bool:
+    """Chỉ hoàn tiền có gắn đơn gốc mới được giảm trừ doanh thu (chống hoàn khống); hoàn cọc không trừ."""
+    return bool(e.is_refund and e.original_entry_id is not None and e.category not in NON_REVENUE_REFUND_CATEGORIES)
+
+
+def revenue_lines(db: Session, merchant: Merchant, year: int) -> Dict[str, Any]:
+    """Doanh thu tính thuế trong năm, kèm từng bút gốc để trả lời 'số này lấy từ đâu'."""
+    entries = (db.query(LedgerEntry)
+               .filter(LedgerEntry.merchant_id == merchant.id, LedgerEntry.entry_date.like(f"{year}-%"))
+               .order_by(LedgerEntry.entry_date, LedgerEntry.id).all())
+    sources: Dict[str, Dict[str, Any]] = {}
+    refunds: List[Dict[str, Any]] = []
+    excluded: Dict[str, Dict[str, Any]] = {}
+    by_month = [0.0] * 12
+
+    def add(code: str, label: str, item: Dict[str, Any], month: int, extra: Optional[Dict[str, Any]] = None) -> None:
+        s = sources.setdefault(code, {"code": code, "label": label, "amount": 0.0, "entries": [], **(extra or {})})
+        s["amount"] += item["amount"]
+        s["entries"].append(item)
+        by_month[month - 1] += item["amount"]
+
+    for e in entries:
+        month = int(e.entry_date[5:7])
+        if e.direction == "in" and e.flow_type == "sales_rev":
+            if e.category == "cod_settlement":
+                continue  # thay bằng doanh thu gộp của lô COD bên dưới (ví chỉ nhận số đã trừ phí sàn)
+            code = e.category if e.category in REVENUE_SOURCES else "other_sales"
+            add(code, REVENUE_SOURCES[code], _entry_out(e), month)
+        elif _is_linked_revenue_refund(e):
+            refunds.append(_entry_out(e))
+            by_month[month - 1] -= float(e.amount)
+        elif e.direction == "in":
+            x = excluded.setdefault(e.flow_type, {"code": e.flow_type, "amount": 0.0, "entries": [],
+                                                  "label": EXCLUDED_LABELS.get(e.flow_type, f"Tiền vào không phải doanh thu ({e.flow_type})")})
+            x["amount"] += float(e.amount)
+            x["entries"].append(_entry_out(e))
+
+    for b in (db.query(CodBatch).filter(CodBatch.merchant_id == merchant.id, CodBatch.status == "settled",
+                                        CodBatch.settled_date.like(f"{year}-%")).all()):
+        add("cod_gross", REVENUE_SOURCES["cod_gross"],
+            {"id": f"cod-{b.id}", "date": b.settled_date, "amount": float(b.gross_amount), "channel": "cod",
+             "category": "cod_batch", "note": f"{b.platform_name}: {b.order_count} đơn, phí sàn {float(b.fee_amount):,.0f}đ"},
+            int(b.settled_date[5:7]))
+
+    opening = (db.query(TaxOpeningRevenue)
+               .filter(TaxOpeningRevenue.merchant_id == merchant.id, TaxOpeningRevenue.year == year)
+               .order_by(TaxOpeningRevenue.month).all())
+    for o in opening:
+        if float(o.amount) > 0:
+            add("opening", REVENUE_SOURCES["opening"],
+                {"id": f"open-{o.id}", "date": f"{year}-{o.month:02d}-01", "amount": float(o.amount),
+                 "channel": "tu_khai", "category": "opening", "note": f"Tháng {o.month}: {o.note or 'tự khai'}"},
+                o.month, {"self_declared": True})
+
+    app_gross = sum(s["amount"] for c, s in sources.items() if c != "opening")
+    refund_total = sum(r["amount"] for r in refunds)
+    opening_total = sources.get("opening", {}).get("amount", 0.0)
+    return {
+        "app_gross": app_gross, "refunds": refund_total, "app_net": max(0.0, app_gross - refund_total),
+        "opening_total": opening_total, "ytd_net": max(0.0, app_gross - refund_total) + opening_total,
+        "by_month": [round(v) for v in by_month],
+        "sources": sorted(sources.values(), key=lambda s: -s["amount"]),
+        "refund_entries": refunds,
+        "excluded": sorted(excluded.values(), key=lambda s: -s["amount"]),
+        "opening_months": [o.month for o in opening if float(o.amount) > 0],
+        "entries": entries,
+    }
+
+
+def _app_revenue_points(lines: Dict[str, Any]) -> List[Tuple[str, float]]:
+    pts = [(e["date"], e["amount"]) for s in lines["sources"] if s["code"] != "opening" for e in s["entries"]]
+    return pts + [(r["date"], -r["amount"]) for r in lines["refund_entries"]]
+
+
+def projection(lines: Dict[str, Any], today: date, year: int) -> Dict[str, Any]:
+    """Dự báo doanh thu cả năm. Không dùng số mặc định khi chưa có dữ liệu.
+
+    - Nhịp: doanh thu trong app theo NGÀY LỊCH (tính cả ngày không bán), tối đa 90 ngày gần nhất.
+    - Đã tự khai đủ các tháng trước khi dùng app: đầu năm (gồm tự khai) + nhịp × số ngày còn lại.
+    - Chưa khai đủ: nhịp × 365, kèm danh sách tháng còn thiếu.
+    - Chỉ có tự khai: các tháng còn lại tính bằng trung bình tháng đã khai."""
+    pts = [(date.fromisoformat(d), a) for d, a in _app_revenue_points(lines) if d <= today.isoformat()]
+    if not pts:
+        if lines["opening_months"]:
+            avg = lines["ytd_net"] / len(lines["opening_months"])
+            last = max(lines["opening_months"])
+            return {"method": "opening_monthly_avg", "window_days": 0, "data_since": None, "daily_run_rate": 0,
+                    "monthly_avg": round(avg), "annual_estimate": round(lines["ytd_net"] + avg * (12 - last)),
+                    "missing_months": [m for m in range(1, last) if m not in lines["opening_months"]]}
+        return {"method": "no_data", "window_days": 0, "data_since": None, "daily_run_rate": 0,
+                "annual_estimate": 0, "missing_months": []}
+    first = min(d for d, _ in pts)
+    start = max(first, today - timedelta(days=89))
+    window = (today - start).days + 1
+    daily = sum(a for d, a in pts if d >= start) / window
+    first_app_month = first.month if first.year == year else 1
+    missing = [m for m in range(1, first_app_month) if m not in lines["opening_months"]]
+    if first.year == year and not missing:
+        remaining = (date(year, 12, 31) - today).days if today.year == year else 0
+        annual, method = lines["ytd_net"] + daily * max(0, remaining), "ytd_plus_run_rate"
+    else:
+        annual, method = daily * 365, "calendar_run_rate_90d"
+    return {"method": method, "window_days": window, "data_since": first.isoformat(), "daily_run_rate": round(daily),
+            "annual_estimate": round(annual), "missing_months": missing}
+
+
+def get_tax_summary(db: Session, merchant: Merchant, year: Optional[int] = None) -> Dict[str, Any]:
     cfg = load_tax_config()
     cur_date = get_settings().today
+    year = year or cur_date.year
     threshold = float(cfg.get("threshold", 1_000_000_000))
     income_threshold = float(cfg.get("income_method_threshold", 3_000_000_000))
     cash_limit = float(cfg.get("cash_expense_limit", 5_000_000))
@@ -95,30 +228,16 @@ def get_tax_summary(db: Session, merchant: Merchant) -> Dict[str, Any]:
 
     ind_label, vat_rate, pit_rate = _industry_rates(cfg, merchant.industry)
 
-    entries = (
-        db.query(LedgerEntry)
-        .filter(LedgerEntry.merchant_id == merchant.id)
-        .order_by(LedgerEntry.entry_date.desc(), LedgerEntry.id.desc())
-        .all()
-    )
-
-    sales_rows = [e for e in entries if e.direction == "in" and e.flow_type == "sales_rev"]
-    refund_rows = [e for e in entries if e.is_refund and e.original_entry_id is not None]
-    non_sales_inflows = [e for e in entries if e.direction == "in" and e.flow_type != "sales_rev"]
-
-    gross_sales_observed = sum(float(e.amount) for e in sales_rows)
-    linked_refunds_total = sum(float(e.amount) for e in refund_rows)
-    taxable_revenue_observed = max(0.0, gross_sales_observed - linked_refunds_total)
-
-    distinct_sales_days = max(1, len({e.entry_date for e in sales_rows})) if sales_rows else 0
-    if sales_rows:
-        daily_avg_revenue = taxable_revenue_observed / max(1, distinct_sales_days)
-    else:
-        daily_avg_revenue = float(merchant.avg_daily_revenue or 0.0)
-    annualized_revenue_est = round(daily_avg_revenue * 365.0)
+    lines = revenue_lines(db, merchant, year)
+    entries = lines["entries"]
+    proj = projection(lines, cur_date, year)
+    annualized_revenue_est = proj["annual_estimate"]
 
     threshold_pct = round(annualized_revenue_est / max(1.0, threshold) * 100.0, 1)
-    if annualized_revenue_est < threshold:
+    if proj["method"] == "no_data":
+        regime_code = "no_data"
+        regime_label = "Chưa có dữ liệu để ước tính: bán hàng qua Moni hoặc tự khai doanh thu các tháng trước"
+    elif annualized_revenue_est < threshold:
         regime_code = "exempt_under_1b"
         regime_label = f"Diện miễn thuế GTGT/TNCN (ước tính < {threshold / 1_000_000_000:.0f} tỷ/năm)"
     elif annualized_revenue_est < income_threshold:
@@ -136,7 +255,7 @@ def get_tax_summary(db: Session, merchant: Merchant) -> Dict[str, Any]:
         est_vat = round(quarter_est_revenue * vat_rate)
         est_pit = round(quarter_est_revenue * pit_rate)
 
-    non_taxable_ledger_total = sum(float(e.amount) for e in non_sales_inflows)
+    non_taxable_ledger_total = sum(x["amount"] for x in lines["excluded"])
     escrow_locked = float(merchant.escrow_deposit_balance or 0.0)
     cod_pending = float(merchant.cod_pending_balance or 0.0)
 
@@ -180,17 +299,23 @@ def get_tax_summary(db: Session, merchant: Merchant) -> Dict[str, Any]:
         "industry": merchant.industry,
         "industry_label": ind_label,
         "today": cur_date.isoformat(),
+        "year": year,
         "current_period": _current_quarter_label(cur_date),
         "filing_deadline": _compute_quarter_deadline(cur_date, holidays),
         "threshold": threshold,
         "income_method_threshold": income_threshold,
         "cash_expense_limit": cash_limit,
-        "gross_sales_observed": round(gross_sales_observed),
-        "linked_refunds_total": round(linked_refunds_total),
-        "taxable_revenue_observed": round(taxable_revenue_observed),
-        "observed_days": distinct_sales_days,
-        "daily_avg_revenue": round(daily_avg_revenue),
+        # Doanh thu ghi nhận trong app (năm hiện tại), không gồm phần tự khai
+        "gross_sales_observed": round(lines["app_gross"]),
+        "linked_refunds_total": round(lines["refunds"]),
+        "taxable_revenue_observed": round(lines["app_net"]),
+        # Gồm cả phần tự khai các tháng trước khi dùng Moni
+        "self_declared_revenue": round(lines["opening_total"]),
+        "revenue_ytd": round(lines["ytd_net"]),
+        "observed_days": proj["window_days"],
+        "daily_avg_revenue": proj["daily_run_rate"],
         "annualized_revenue_est": annualized_revenue_est,
+        "projection": proj,
         "threshold_pct": threshold_pct,
         "regime_code": regime_code,
         "regime_label": regime_label,
@@ -200,11 +325,17 @@ def get_tax_summary(db: Session, merchant: Merchant) -> Dict[str, Any]:
         "est_quarter_vat": est_vat,
         "est_quarter_pit": est_pit,
         "est_quarter_total_tax": round(est_vat + est_pit),
+        "estimate_verified": bool(cfg.get("estimate_verified", False)),
+        "revenue_sources": lines["sources"],
+        "refund_entries": lines["refund_entries"],
+        "by_month": lines["by_month"],
+        "quarters": [{"quarter": q, "revenue": round(sum(lines["by_month"][3 * q - 3:3 * q]))} for q in (1, 2, 3, 4)],
         "excluded_inflows": {
             "non_sales_ledger_total": round(non_taxable_ledger_total),
             "escrow_deposit_locked": round(escrow_locked),
             "cod_pending_excluded": round(cod_pending),
             "total_excluded": round(non_taxable_ledger_total + escrow_locked + cod_pending),
+            "details": [{k: v for k, v in x.items()} for x in lines["excluded"]],
         },
         "expense_audit": {
             "total_expenses_count": len(out_expenses),
@@ -218,6 +349,52 @@ def get_tax_summary(db: Session, merchant: Merchant) -> Dict[str, Any]:
         },
         "filings": [_serialize_filing(f) for f in filings],
     }
+
+
+def annual_revenue_estimate(db: Session, merchant: Merchant) -> Dict[str, Any]:
+    """Một nguồn số duy nhất cho module khác (khiên tin nhắn đọc cùng con số với Sổ Thuế)."""
+    s = get_tax_summary(db, merchant)
+    return {"annual_estimate": s["annualized_revenue_est"], "threshold": s["threshold"],
+            "pct_of_threshold": s["threshold_pct"], "recorded_net": s["revenue_ytd"],
+            "window_days": s["observed_days"], "regime_code": s["regime_code"]}
+
+
+def set_opening_revenue(db: Session, merchant: Merchant, year: int, months: Dict[int, float],
+                        note: str = "") -> Dict[str, Any]:
+    """Chủ quán tự khai doanh thu các tháng TRƯỚC khi dùng Moni. Tháng đã có giao dịch trong app thì không
+    khai được (tránh tính hai lần). Số 0 = xóa dòng tự khai của tháng đó."""
+    today = get_settings().today
+    if year > today.year:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Chưa đến năm này.")
+    lines = revenue_lines(db, merchant, year)
+    app_months = {int(d[5:7]) for d, _ in _app_revenue_points(lines)}
+    first_app_month = min(app_months) if app_months else 13
+    for m, amount in months.items():
+        if not 1 <= m <= 12:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Tháng từ 1 đến 12.")
+        if m >= first_app_month:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                f"Tháng {m} đã có giao dịch trong Moni; chỉ tự khai các tháng trước tháng {first_app_month}.")
+        if year == today.year and m > today.month:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Tháng {m} chưa đến.")
+        if amount < 0 or amount > 50_000_000_000:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Số tiền không hợp lệ.")
+    now = today.isoformat()
+    for m, amount in months.items():
+        row = (db.query(TaxOpeningRevenue)
+               .filter(TaxOpeningRevenue.merchant_id == merchant.id, TaxOpeningRevenue.year == year,
+                       TaxOpeningRevenue.month == m).first())
+        if amount == 0:
+            if row is not None:
+                db.delete(row)
+            continue
+        if row is None:
+            db.add(TaxOpeningRevenue(merchant_id=merchant.id, year=year, month=m, amount=float(amount),
+                                     note=note[:200], updated_at=now))
+        else:
+            row.amount, row.note, row.updated_at = float(amount), note[:200], now
+    db.commit()
+    return get_tax_summary(db, merchant, year)
 
 
 def create_tax_filing_draft(

@@ -1505,6 +1505,113 @@ function renderCashflowRagSection(cfo) {
   `;
 }
 
+// ---- Sổ Thuế: xem bút gốc, tự khai doanh thu sổ giấy, theo quý, xuất CSV ----
+function toggleTaxSource(code) {
+  appState.taxOpenSource = appState.taxOpenSource === code ? null : code;
+  renderOwnerPhone();
+}
+
+async function saveOpeningRevenue(evt) {
+  evt.preventDefault();
+  const tx = appState.taxSummary;
+  const months = {};
+  document.querySelectorAll("[data-open-month]").forEach((el) => {
+    months[el.dataset.openMonth] = Number(String(el.value).replace(/[^0-9]/g, "")) || 0;
+  });
+  const { ok, data } = await apiRequest("/api/v1/tax/opening-revenue", {
+    method: "PUT",
+    body: JSON.stringify({ year: tx.year, months, note: "sổ giấy" }),
+  });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa lưu được doanh thu tự khai.");
+  appState.taxSummary = data;
+  appState.taxOpeningOpen = false;
+  showToast("Đã lưu doanh thu tự khai. Dự báo cả năm được tính lại.");
+  renderOwnerPhone();
+}
+
+// Xuất sổ doanh thu ra CSV (mở bằng Excel): mỗi dòng là một bút gốc.
+function exportTaxCsv() {
+  const tx = appState.taxSummary;
+  if (!tx) return;
+  const rows = [["Ngày", "Nguồn", "Số tiền (đ)", "Ghi chú"]];
+  (tx.revenue_sources || []).forEach((src) => src.entries.forEach((e) => rows.push([e.date, src.label, Math.round(e.amount), e.note || ""])));
+  (tx.refund_entries || []).forEach((e) => rows.push([e.date, "Hoàn tiền có đơn gốc", -Math.round(e.amount), e.note || ""]));
+  rows.sort((a, b) => (a[0] > b[0] ? 1 : a[0] < b[0] ? -1 : 0));
+  const csv = "﻿" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `so-doanh-thu-${tx.year}-${tx.merchant_id}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+function taxProjectionText(tx) {
+  const p = tx.projection || {};
+  if (p.method === "ytd_plus_run_rate") return `Cách ước tính: doanh thu từ đầu năm (gồm phần tự khai) + trung bình ${fmtVnd(p.daily_run_rate)}/ngày × số ngày còn lại trong năm.`;
+  if (p.method === "calendar_run_rate_90d") return `Cách ước tính: trung bình ${fmtVnd(p.daily_run_rate)}/ngày trong ${p.window_days} ngày gần nhất (tính cả ngày không bán) × 365. Khai doanh thu các tháng trước để ước tính sát hơn.`;
+  if (p.method === "opening_monthly_avg") return `Cách ước tính: chưa có giao dịch trong app; các tháng còn lại tính bằng trung bình ${fmtVnd(p.monthly_avg)}/tháng của doanh thu tự khai.`;
+  return "Quán chưa có giao dịch trong Moni. Bán hàng qua QR hoặc khai doanh thu các tháng trước; Moni không đoán bằng số mặc định.";
+}
+
+function renderTaxEntries(entries) {
+  return entries.slice().reverse().slice(0, 30)
+    .map((e) => `<div class="row-between muted-sm" style="margin:2px 0"><span>${esc(e.date.split("-").reverse().join("/"))} · ${esc(e.note || e.category)}</span><strong>${fmtVnd(e.amount)}</strong></div>`)
+    .join("") + (entries.length > 30 ? `<div class="muted-sm">… và ${entries.length - 30} bút khác</div>` : "");
+}
+
+function renderTaxSourcesCard(tx) {
+  const open = appState.taxOpenSource;
+  const srcs = tx.revenue_sources || [];
+  const rows = srcs.map((s) => `
+    <div class="list-item">
+      <button type="button" class="row-between" style="width:100%;background:none;border:0;padding:0;cursor:pointer;text-align:left;font:inherit" onclick="toggleTaxSource('${esc(s.code)}')" aria-expanded="${open === s.code}">
+        <span style="font-size:12.5px">${esc(s.label)}${s.self_declared ? ` <span class="badge badge-warn">tự khai</span>` : ""} <span class="muted-sm">· ${s.entries.length} ${s.self_declared ? "tháng" : "bút"} ${open === s.code ? "▴" : "▾"}</span></span>
+        <strong>${fmtVnd(s.amount)}</strong>
+      </button>
+      ${open === s.code ? `<div style="margin-top:6px">${renderTaxEntries(s.entries)}</div>` : ""}
+    </div>`).join("");
+  const q = tx.quarters || [];
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🔎 Doanh thu ${tx.year} lấy từ đâu</h3>
+        <strong>${fmtVnd(tx.revenue_ytd)}</strong>
+      </div>
+      <div class="muted-sm" style="margin-bottom:6px">Bấm từng dòng để xem bút gốc. Mỗi khoản chỉ tính một lần, lúc tiền về: bán chịu tính khi khách trả, tiền cọc tính khi làm xong dịch vụ, COD tính tổng đơn trước phí sàn.</div>
+      ${rows || `<div class="muted-sm">Chưa có doanh thu trong năm.</div>`}
+      ${tx.linked_refunds_total ? `<div class="row-between muted-sm" style="margin-top:6px"><span>Trừ hoàn tiền có đơn gốc (${(tx.refund_entries || []).length} bút)</span><strong style="color:var(--crimson)">−${fmtVnd(tx.linked_refunds_total)}</strong></div>` : ""}
+      <div class="kpi-3" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px">${q.map((x) => `<div class="formula-box" style="padding:8px"><div class="muted-sm" style="margin:0;font-size:10.5px">Quý ${x.quarter}</div><strong>${fmtShort(x.revenue)}</strong></div>`).join("")}</div>
+      ${srcs.length ? `<button class="btn-outline-sm" type="button" style="margin-top:8px" onclick="exportTaxCsv()">⬇ Xuất sổ doanh thu (CSV)</button>` : ""}
+    </div>`;
+}
+
+function renderOpeningRevenueCard(tx) {
+  const p = tx.projection || {};
+  const asOfMonth = Number(String(tx.today).slice(5, 7));
+  const firstAppMonth = p.data_since && p.data_since.startsWith(String(tx.year)) ? Number(p.data_since.slice(5, 7)) : asOfMonth + 1;
+  const months = Array.from({ length: Math.max(0, firstAppMonth - 1) }, (_, i) => i + 1);
+  if (!months.length) return "";
+  const existing = {};
+  ((tx.revenue_sources || []).find((x) => x.code === "opening")?.entries || []).forEach((e) => (existing[Number(e.date.slice(5, 7))] = e.amount));
+  const missing = p.missing_months || [];
+  const open = appState.taxOpeningOpen || tx.regime_code === "no_data";
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">📒 Doanh thu trước khi dùng Moni</h3>
+        ${!Object.keys(existing).length && (missing.length || tx.regime_code === "no_data") ? `<span class="badge badge-warn">Chưa khai</span>` : missing.length ? `<span class="badge badge-warn">Thiếu ${missing.length} tháng</span>` : `<span class="badge badge-ok">Đủ từ tháng 1</span>`}
+      </div>
+      <div class="muted-sm" style="margin-bottom:6px">Ngưỡng 1 tỷ tính trên doanh thu cả năm. Các tháng trước khi dùng Moni (sổ giấy) do chủ quán tự khai, luôn ghi nhãn <b>tự khai</b>, không vào sổ quỹ hay dòng tiền.</div>
+      ${open
+        ? `<form onsubmit="saveOpeningRevenue(event)">
+            <div class="row-2">${months.map((m) => `<div class="field" style="margin-bottom:6px"><label for="om${m}">Tháng ${m}</label><input id="om${m}" class="input" inputmode="numeric" data-open-month="${m}" placeholder="0" value="${existing[m] ? Math.round(existing[m]) : ""}" /></div>`).join("")}</div>
+            <button class="btn-sm-momo" type="submit">Lưu doanh thu tự khai</button>
+          </form>`
+        : `<button class="btn-outline-sm" type="button" onclick="appState.taxOpeningOpen=true;renderOwnerPhone()">${Object.keys(existing).length ? "Sửa doanh thu tự khai" : "Khai doanh thu các tháng trước"}</button>`}
+    </div>`;
+}
+
 function renderTaxTab(cfo) {
   const tx = appState.taxSummary;
   if (!tx) {
@@ -1515,12 +1622,13 @@ function renderTaxTab(cfo) {
   const annEst = Number(tx.annualized_revenue_est || 0);
   const pct = Math.min(100, Math.max(0, Number(tx.threshold_pct || 0)));
   const isExempt = tx.regime_code === "exempt_under_1b";
+  const noData = tx.regime_code === "no_data";
   const excl = tx.excluded_inflows || {};
   const aud = tx.expense_audit || {};
   const flagged = aud.flagged_expenses || [];
   const filings = tx.filings || [];
 
-  const barColor = isExempt ? "var(--emerald)" : tx.regime_code === "direct_revenue_1b_3b" ? "var(--amber)" : "var(--crimson)";
+  const barColor = tx.regime_code === "no_data" ? "var(--muted)" : isExempt ? "var(--emerald)" : tx.regime_code === "direct_revenue_1b_3b" ? "var(--amber)" : "var(--crimson)";
   const exclTotal = Number(excl.total_excluded || 0);
 
   const flaggedHtml = flagged.length
@@ -1563,20 +1671,25 @@ function renderTaxTab(cfo) {
       <div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:6px 0 8px">
         <div style="width:${pct}%;height:100%;background:${barColor};border-radius:999px;transition:width 0.3s"></div>
       </div>
-      <div class="callout ${isExempt ? "callout-ok" : "callout-warn"}" style="margin-bottom:8px">
+      <div class="callout ${noData ? "callout-blue" : isExempt ? "callout-ok" : "callout-warn"}" style="margin-bottom:8px">
         <strong>${esc(tx.regime_label)}</strong><br/>
         <span style="font-size:11.5px">Ngành ${esc(tx.industry_label)} · Hạn kê khai kỳ ${esc(tx.current_period)}: <strong>${esc(tx.filing_deadline.split("-").reverse().join("/"))}</strong></span>
       </div>
       <div class="formula-box">
         <div class="formula-row"><span>Doanh thu bán hàng ghi nhận (${tx.observed_days} ngày)</span><strong>${fmtVnd(tx.gross_sales_observed)}</strong></div>
         <div class="formula-row"><span>− Hàng hoàn có gắn đơn gốc (giảm trừ)</span><span style="color:var(--emerald)">-${fmtVnd(tx.linked_refunds_total)}</span></div>
-        <div class="formula-row"><span>Doanh thu thuần làm căn cứ ước tính năm</span><strong>${fmtVnd(tx.taxable_revenue_observed)}</strong></div>
+        <div class="formula-row"><span>Doanh thu thuần ghi nhận trong app</span><strong>${fmtVnd(tx.taxable_revenue_observed)}</strong></div>
+        ${tx.self_declared_revenue ? `<div class="formula-row"><span>+ Tự khai các tháng trước khi dùng Moni</span><strong>${fmtVnd(tx.self_declared_revenue)}</strong></div>` : ""}
         <div class="formula-row" style="border-top:1px dashed #e2e8f0;padding-top:6px;margin-top:4px">
           <span>Đã tự loại khỏi doanh thu tính thuế (Cọc khách / COD chờ / Tiền cá nhân)</span>
           <strong style="color:var(--emerald)">${fmtVnd(exclTotal)}</strong>
         </div>
       </div>
+      <div class="muted-sm" style="margin-top:6px">${taxProjectionText(tx)}${tx.estimate_verified ? "" : " Thuế là <b>ước tính</b> theo cấu hình, chưa đối chiếu văn bản gốc."}</div>
     </div>
+
+    ${renderOpeningRevenueCard(tx)}
+    ${renderTaxSourcesCard(tx)}
 
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">

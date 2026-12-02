@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 from backend.core.database import get_db
 from backend.core.security import require_roles
 from backend.schemas.common import ModuleStatusItem
-from backend.schemas.tax import TaxFilingCreateRequest
+from backend.schemas.tax import OpeningRevenueRequest, TaxFilingCreateRequest
 from backend.services.cfo_service import get_owner_merchant
-from backend.services.tax_service import create_tax_filing_draft, get_tax_summary
+from backend.services.tax_service import create_tax_filing_draft, get_tax_summary, set_opening_revenue
 
 router = APIRouter(prefix="/tax", tags=["6. Tax 2026 Compliance (Ready)"])
 
@@ -23,7 +23,7 @@ def tax_status(user=Depends(require_roles("owner"))) -> ModuleStatusItem:
         title="Sổ Thuế Sạch 2026 (NĐ 68 & NĐ 141/2026, TT 18/2026)",
         state="ready",
         allowed_roles=["owner"],
-        next_endpoints=["GET /api/v1/tax/summary", "POST /api/v1/tax/filings"],
+        next_endpoints=["GET /api/v1/tax/summary", "POST /api/v1/tax/filings", "PUT /api/v1/tax/opening-revenue"],
         notes=f"Đã sẵn sàng cho Chủ quán ({user.email}). Tự động bóc tách ngưỡng 1 tỷ, chứng từ >=5tr và nháp 01/CNKD.",
     )
 
@@ -42,3 +42,14 @@ def save_tax_filing(
 ):
     merchant = get_owner_merchant(db, user)
     return create_tax_filing_draft(db, merchant, user, payload)
+
+
+@router.put("/opening-revenue")
+def put_opening_revenue(
+    payload: OpeningRevenueRequest,
+    user=Depends(require_roles("owner")),
+    db: Session = Depends(get_db),
+):
+    """Tự khai doanh thu các tháng trước khi dùng Moni, để dự báo cả năm và ngưỡng 1 tỷ sát hơn."""
+    merchant = get_owner_merchant(db, user)
+    return set_opening_revenue(db, merchant, payload.year, payload.months, payload.note)
