@@ -198,3 +198,100 @@ def embed_texts_gemini(
             return None
 
     return [vec for vec in results if vec is not None] if all(v is not None for v in results) else None
+
+
+def call_gemini_tool_turn(
+    system_prompt: str,
+    contents: List[Dict[str, Any]],
+    function_declarations: List[Dict[str, Any]],
+    *,
+    model: Optional[str] = None,
+    temperature: float = 0.2,
+    thinking_level: str = "LOW",
+    timeout: float = 20.0,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Call Google Gemini generateContent with multi-turn function calling, preserving thoughtSignature."""
+    cfg = get_settings()
+    api_key = cfg.gemini_api_key
+    target_model = _normalize_model_id(model or cfg.moni_model)
+    if not api_key:
+        return None, "Chưa cấu hình GEMINI_API_KEY / GOOGLE_API_KEY."
+
+    url = f"{cfg.gemini_base_url}/models/{target_model}:generateContent"
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+
+    def _build_payload(include_thinking: bool) -> Dict[str, Any]:
+        gen_cfg: Dict[str, Any] = {"temperature": temperature}
+        if include_thinking and thinking_level:
+            gen_cfg["thinkingConfig"] = {
+                "thinkingLevel": thinking_level,
+                "includeThoughts": False,
+            }
+        payload: Dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": contents,
+            "generationConfig": gen_cfg,
+        }
+        if function_declarations:
+            payload["tools"] = [{"functionDeclarations": function_declarations}]
+            payload["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
+        return payload
+
+    try:
+        use_thinking = bool(thinking_level)
+        resp: Optional[httpx.Response] = None
+        for attempt in range(2):
+            resp = httpx.post(
+                url,
+                headers=headers,
+                json=_build_payload(use_thinking),
+                timeout=timeout,
+            )
+            if resp.status_code == 400 and use_thinking and attempt == 0:
+                use_thinking = False
+                continue
+            if resp.status_code in (429, 500, 503) and attempt == 0:
+                time.sleep(0.8)
+                continue
+            break
+
+        if resp is None:
+            return None, f"Không nhận được phản hồi từ Gemini ({target_model})."
+        if resp.status_code != 200:
+            return None, f"Gemini API ({target_model}) trả HTTP {resp.status_code}."
+
+        body = resp.json()
+        candidates = body.get("candidates") or []
+        if not candidates:
+            return None, f"Gemini ({target_model}) không trả candidate."
+
+        content = candidates[0].get("content") or {}
+        parts = content.get("parts") or []
+        function_calls: List[Dict[str, Any]] = []
+        for idx, part in enumerate(parts):
+            if isinstance(part, dict) and isinstance(part.get("functionCall"), dict):
+                fc = part["functionCall"]
+                function_calls.append(
+                    {
+                        "id": str(fc.get("id") or f"call_{idx}"),
+                        "name": str(fc.get("name") or ""),
+                        "args": fc.get("args") if isinstance(fc.get("args"), dict) else {},
+                    }
+                )
+
+        return (
+            {
+                "model": target_model,
+                "raw_content": {
+                    "role": str(content.get("role") or "model"),
+                    "parts": parts,
+                },
+                "parts": parts,
+                "function_calls": function_calls,
+                "text": _extract_gemini_text(body),
+                "usage": body.get("usageMetadata") or {},
+            },
+            f"Đang chạy {target_model} (Google Gemini API).",
+        )
+    except Exception as exc:
+        return None, f"Không kết nối được Gemini API ({type(exc).__name__})."
