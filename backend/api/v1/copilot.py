@@ -20,10 +20,10 @@ def copilot_status(user=Depends(require_roles("owner"))) -> ModuleStatusItem:
     cfg = get_settings()
     if cfg.llm_api_key:
         mode_txt = f"Qwen ({cfg.llm_model})"
-    elif cfg.gemini_api_key:
-        mode_txt = f"Google Gemini ({cfg.gemini_model})"
+    elif cfg.ai_available:
+        mode_txt = cfg.ai_label
     else:
-        mode_txt = "Chế độ lập kế hoạch đối chiếu nội bộ (chưa gắn Gemini/Qwen API Key)"
+        mode_txt = "Chế độ lập kế hoạch đối chiếu nội bộ (chưa gắn NVIDIA/Gemini/Qwen API Key)"
     return ModuleStatusItem(
         module="copilot",
         title="Moni AI Cố vấn & Lập kế hoạch Tài chính (Hybrid LLM + CFO Re-Simulator)",

@@ -1492,7 +1492,7 @@ function renderCashflowRagSection(cfo) {
         ${staleBannerHtml}
         <div class="row-between" style="margin-bottom:6px">
           <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? `✨ ${esc(res.model)} · RAG` : "🧮 RAG Nội bộ"}</span>
-          <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Gemini Embed + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
+          <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Embedding + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
         </div>
         <div class="callout callout-blue" style="margin-bottom:4px">${fmtRichText(res.answer)}</div>
         ${metricsHtml}
@@ -2087,7 +2087,7 @@ function renderCopilotTab(cfo) {
         <div class="row-between" style="margin-bottom:6px">
           <h3 class="card-h">💡 Phân tích từ Moni CFO</h3>
           <span class="badge ${res.engine_mode === "qwen_structured" || res.engine_mode === "gemini_structured" ? "badge-ok" : "badge-pink"}">
-            ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" ? "✨ Gemini Structured" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
+            ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" ? "✨ AI lập phương án" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
           </span>
         </div>
         <div class="callout callout-blue" style="margin-bottom:6px">

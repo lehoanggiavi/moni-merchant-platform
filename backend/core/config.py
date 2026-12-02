@@ -89,6 +89,38 @@ class Settings:
     def gemini_model(self) -> str:
         return os.environ.get("GEMINI_MODEL", "gemini-3.5-flash").strip()
 
+    # ---- NVIDIA NIM (OpenAI-compatible): nguồn AI chính; Gemini là dự phòng ----
+    @property
+    def nvidia_api_key(self) -> str:
+        return os.environ.get("NVIDIA_API_KEY", "").strip()
+
+    @property
+    def nvidia_base_url(self) -> str:
+        return os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").strip().rstrip("/")
+
+    @property
+    def nvidia_model(self) -> str:
+        return os.environ.get("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b").strip()
+
+    @property
+    def nvidia_embedding_model(self) -> str:
+        return os.environ.get("NVIDIA_EMBEDDING_MODEL", "nvidia/nemotron-3.5-embed-1b").strip()
+
+    @property
+    def ai_available(self) -> bool:
+        """Có ít nhất một nguồn LLM (NVIDIA chính, Gemini dự phòng)."""
+        return bool(self.nvidia_api_key or self.gemini_api_key)
+
+    @property
+    def ai_label(self) -> str:
+        if self.nvidia_api_key and self.gemini_api_key:
+            return f"NVIDIA {self.nvidia_model} (dự phòng: Gemini {self.gemini_model})"
+        if self.nvidia_api_key:
+            return f"NVIDIA {self.nvidia_model}"
+        if self.gemini_api_key:
+            return f"Google Gemini {self.gemini_model}"
+        return ""
+
     @property
     def moni_model(self) -> str:
         val = os.environ.get("MONI_MODEL", "").strip()

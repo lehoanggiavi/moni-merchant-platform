@@ -1457,10 +1457,10 @@ def chat_with_moni(db: Session, merchant: Merchant, user: User, payload: MoniCha
     cfg = get_settings()
     model_name = cfg.moni_model
     mode = "deterministic_fallback"
-    model_status = "Chưa cấu hình GEMINI_API_KEY — đang tổng hợp trực tiếp từ sổ liệu SQLite."
+    model_status = "Chưa cấu hình NVIDIA_API_KEY / GEMINI_API_KEY — đang tổng hợp trực tiếp từ sổ liệu SQLite."
     answer = ""
 
-    if cfg.gemini_api_key:
+    if cfg.ai_available:
         contents: List[Dict[str, Any]] = []
         for pm in prior_msgs:
             role_name = "user" if pm.role == "user" else "model"
@@ -1502,6 +1502,7 @@ def chat_with_moni(db: Session, merchant: Merchant, user: User, payload: MoniCha
                 answer = (res.get("text") or "").strip()
                 mode = "gemini_tools"
                 model_status = status_msg
+                model_name = res.get("model") or model_name  # NVIDIA hoặc Gemini, theo nguồn đã trả lời
                 break
 
             fn_response_parts: List[Dict[str, Any]] = []
@@ -1535,6 +1536,7 @@ def chat_with_moni(db: Session, merchant: Merchant, user: User, payload: MoniCha
                 answer = res["text"].strip()
                 mode = "gemini_tools"
                 model_status = status_msg
+                model_name = res.get("model") or model_name
             else:
                 loop_failed = True
                 last_status = status_msg

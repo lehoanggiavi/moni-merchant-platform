@@ -87,9 +87,9 @@ def _build_financial_snapshot(db: Session, merchant: Merchant) -> Tuple[Dict[str
 def _call_llm_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Optional[Dict[str, Any]], str, str]:
     cfg = get_settings()
     qwen_key = cfg.llm_api_key
-    gemini_key = cfg.gemini_api_key
+    gemini_key = cfg.ai_available  # NVIDIA (chính) hoặc Gemini (dự phòng), qua gemini_client
     if not qwen_key and not gemini_key:
-        return None, "deterministic_fallback", "Chưa cấu hình GEMINI_API_KEY hoặc DASHSCOPE_API_KEY — đang dùng bộ lập kế hoạch đối chiếu nội bộ."
+        return None, "deterministic_fallback", "Chưa cấu hình NVIDIA_API_KEY / GEMINI_API_KEY hoặc DASHSCOPE_API_KEY — đang dùng bộ lập kế hoạch đối chiếu nội bộ."
 
     system_prompt = (
         "Bạn là Giám đốc Tài chính AI (Moni CFO) hỗ trợ hộ kinh doanh Việt Nam trên MoMo.\n"
@@ -141,7 +141,7 @@ def _call_llm_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Optio
             timeout=20.0,
         )
         if parsed and isinstance(parsed.get("options"), list) and parsed["options"]:
-            return parsed, "gemini_structured", f"Đang chạy {cfg.gemini_model} (Structured Output) + Bộ tính CFO kiểm chứng."
+            return parsed, "gemini_structured", f"{note} Structured Output + Bộ tính CFO kiểm chứng."
         return None, "deterministic_fallback", f"{note} Đã chuyển sang bộ lập kế hoạch dự phòng."
 
     try:
