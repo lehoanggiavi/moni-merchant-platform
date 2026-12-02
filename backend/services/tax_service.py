@@ -217,6 +217,43 @@ def projection(lines: Dict[str, Any], today: date, year: int) -> Dict[str, Any]:
             "annual_estimate": round(annual), "missing_months": missing}
 
 
+def threshold_usage(lines: Dict[str, Any], proj: Dict[str, Any], threshold: float, today: date,
+                    year: int) -> Dict[str, Any]:
+    """Ngưỡng như 'usage': đã dùng bao nhiêu % ngưỡng năm, và với nhịp hiện tại thì bao giờ chạm ngưỡng.
+
+    - Đã dùng = doanh thu thật từ đầu năm (gồm phần tự khai), không phải số ước tính.
+    - Ngày chạm = hôm nay + (phần ngưỡng còn lại ÷ doanh thu trung bình mỗi ngày); ngưỡng làm mới 01/01 năm sau."""
+    used = float(lines["ytd_net"])
+    resets_on = date(year + 1, 1, 1).isoformat()
+    base = {"used": round(used), "used_pct": round(used / threshold * 100, 1) if threshold else 0.0,
+            "remaining": round(max(0.0, threshold - used)), "daily_rate": proj.get("daily_run_rate", 0),
+            "projected_pct": round(proj["annual_estimate"] / threshold * 100, 1) if threshold else 0.0,
+            "resets_on": resets_on, "eta_date": None, "days_left": None, "passed_on": None}
+    if used >= threshold:
+        # Ngày vượt: cộng dồn theo ngày (phần tự khai tính vào ngày 01 của tháng đó)
+        pts = sorted([(e["date"], e["amount"]) for s in lines["sources"] for e in s["entries"]]
+                      + [(r["date"], -r["amount"]) for r in lines["refund_entries"]])
+        run = 0.0
+        for d, a in pts:
+            run += a
+            if run >= threshold:
+                base["passed_on"] = d
+                break
+        return {**base, "status": "passed"}
+    if proj["method"] == "no_data":
+        return {**base, "status": "no_data"}
+    rate = float(proj.get("daily_run_rate") or 0)
+    if rate <= 0 and proj.get("monthly_avg"):
+        rate = float(proj["monthly_avg"]) / 30.0
+    if rate <= 0:
+        return {**base, "status": "safe"}
+    days = int(-(-(threshold - used) // rate))  # làm tròn lên
+    eta = today + timedelta(days=days)
+    base = {**base, "eta_date": eta.isoformat(), "days_left": days}
+    # Ngưỡng tính theo năm: chạm sau 31/12 nghĩa là năm nay không vượt (ngưỡng làm mới 01/01)
+    return {**base, "status": "safe" if eta.year > year else "will_pass"}
+
+
 def get_tax_summary(db: Session, merchant: Merchant, year: Optional[int] = None) -> Dict[str, Any]:
     cfg = load_tax_config()
     cur_date = get_settings().today
@@ -316,6 +353,7 @@ def get_tax_summary(db: Session, merchant: Merchant, year: Optional[int] = None)
         "daily_avg_revenue": proj["daily_run_rate"],
         "annualized_revenue_est": annualized_revenue_est,
         "projection": proj,
+        "threshold_usage": threshold_usage(lines, proj, threshold, cur_date, year),
         "threshold_pct": threshold_pct,
         "regime_code": regime_code,
         "regime_label": regime_label,

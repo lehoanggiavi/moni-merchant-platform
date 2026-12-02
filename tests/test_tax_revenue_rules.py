@@ -168,6 +168,38 @@ class TaxRevenueRulesTests(unittest.TestCase):
             db.close()
         self.assertEqual(self.client.get("/api/v1/tax/summary", headers=self.token("staff@moc.vn")).status_code, 403)
 
+    def _new_shop(self, email):
+        r = self.client.post("/api/v1/auth/register", json={"email": email, "password": "Moni@2026", "full_name": "Chủ Mới",
+                                                            "merchant_name": f"Quán {email}", "industry": "an_uong"})
+        self.assertEqual(r.status_code, 201, r.text)
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    def test_07_threshold_usage_like_a_meter(self):
+        from datetime import date, timedelta
+
+        h = self._new_shop("usage.sap@t.vn")
+        s = self.summary(h)
+        self.assertEqual(s["threshold_usage"]["status"], "no_data")
+        today = date.fromisoformat(s["today"])
+        # 10 tháng x 90tr = 900tr đã dùng; nhịp 90tr/tháng = 3tr/ngày -> còn 100tr = 34 ngày
+        r = self.client.put("/api/v1/tax/opening-revenue", headers=h,
+                            json={"year": s["year"], "months": {str(m): 90_000_000 for m in range(1, 11)}})
+        u = r.json()["threshold_usage"]
+        self.assertEqual(u["used"], 900_000_000)
+        self.assertEqual(u["used_pct"], 90.0)
+        self.assertEqual(u["remaining"], 100_000_000)
+        self.assertEqual(u["days_left"], 34)
+        self.assertEqual(u["eta_date"], (today + timedelta(days=34)).isoformat())
+        self.assertEqual(u["status"], "will_pass" if (today + timedelta(days=34)).year == s["year"] else "safe")
+        self.assertEqual(u["resets_on"], f"{s['year'] + 1}-01-01")
+
+        h2 = self._new_shop("usage.vuot@t.vn")
+        r = self.client.put("/api/v1/tax/opening-revenue", headers=h2,
+                            json={"year": s["year"], "months": {str(m): 150_000_000 for m in range(1, 11)}})
+        u2 = r.json()["threshold_usage"]
+        self.assertEqual(u2["status"], "passed")
+        self.assertEqual(u2["passed_on"], f"{s['year']}-07-01")  # cộng dồn 7 x 150tr = 1,05 tỷ ở tháng 7
+
 
 if __name__ == "__main__":
     unittest.main()

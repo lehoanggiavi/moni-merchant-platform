@@ -1546,6 +1546,34 @@ function exportTaxCsv() {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
+// Ngưỡng 1 tỷ hiển thị như thanh "usage": đã dùng (đậm) + dự kiến đến cuối năm (nhạt) + bao giờ chạm ngưỡng.
+function renderThresholdUsage(tx, color) {
+  const u = tx.threshold_usage;
+  if (!u) return "";
+  const used = Math.min(100, u.used_pct || 0);
+  const proj = Math.min(100, Math.max(used, u.projected_pct || 0));
+  const d = (iso) => (iso ? iso.split("-").reverse().join("/") : "");
+  let line;
+  if (u.status === "passed") line = `Đã vượt ngưỡng ${u.passed_on ? "từ " + d(u.passed_on) : ""}. Từ đây doanh thu phải kê khai, nộp thuế.`;
+  else if (u.status === "will_pass") line = `Với nhịp ${fmtShort(u.daily_rate)}/ngày, sẽ chạm ngưỡng khoảng <strong>${d(u.eta_date)}</strong> (còn ${u.days_left} ngày).`;
+  else if (u.status === "no_data") line = "Chưa có dữ liệu để dự đoán ngày chạm ngưỡng.";
+  else if (u.eta_date) line = `Còn ${fmtShort(u.remaining)} nữa mới chạm (khoảng ${u.days_left} ngày, sau 31/12): năm nay dự kiến chưa vượt.`;
+  else line = `Còn ${fmtShort(u.remaining)} nữa mới chạm ngưỡng.`;
+  return `
+    <div style="margin:4px 0 6px">
+      <div class="row-between" style="font-size:12.5px;margin-bottom:4px">
+        <span>Đã dùng <strong>${u.used_pct}%</strong> ngưỡng năm ${tx.year} · ${fmtShort(u.used)}</span>
+        <span class="muted-sm" style="margin:0">Làm mới ${d(u.resets_on)}</span>
+      </div>
+      <div style="position:relative;height:12px;background:#eef0f4;border-radius:999px;overflow:hidden" role="progressbar" aria-label="Đã dùng ngưỡng doanh thu" aria-valuenow="${u.used_pct}" aria-valuemin="0" aria-valuemax="100">
+        <div title="Dự kiến đến cuối năm: ${u.projected_pct}%" style="position:absolute;inset:0 auto 0 0;width:${proj}%;background:${color};opacity:.28"></div>
+        <div title="Đã dùng: ${u.used_pct}%" style="position:absolute;inset:0 auto 0 0;width:${used}%;background:${color}"></div>
+      </div>
+      <div class="row-between muted-sm" style="margin:3px 0 0;font-size:11px"><span>■ đã dùng · <span style="opacity:.5">■</span> dự kiến cuối năm ${u.projected_pct}%</span><span>${fmtShort(tx.threshold)}</span></div>
+      <div style="font-size:12.5px;margin-top:6px">${line}</div>
+    </div>`;
+}
+
 function taxProjectionText(tx) {
   const p = tx.projection || {};
   if (p.method === "ytd_plus_run_rate") return `Cách ước tính: doanh thu từ đầu năm (gồm phần tự khai) + trung bình ${fmtVnd(p.daily_run_rate)}/ngày × số ngày còn lại trong năm.`;
@@ -1667,10 +1695,8 @@ function renderTaxTab(cfo) {
         <h3 class="card-h">📊 Thước đo Ngưỡng 1 tỷ (NĐ 68 &amp; NĐ 141)</h3>
         <span class="badge ${isExempt ? "badge-ok" : "badge-warn"}">${pct}% ngưỡng</span>
       </div>
-      <div style="font-size:20px;font-weight:800;color:${barColor};margin-bottom:4px">${fmtVnd(annEst)} <span style="font-size:12px;font-weight:500;color:var(--muted)">/ ${fmtShort(threshold)}/năm</span></div>
-      <div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:6px 0 8px">
-        <div style="width:${pct}%;height:100%;background:${barColor};border-radius:999px;transition:width 0.3s"></div>
-      </div>
+      ${renderThresholdUsage(tx, barColor)}
+      <div style="font-size:12.5px;margin:2px 0 8px">Ước tính cả năm: <strong style="color:${barColor}">${fmtVnd(annEst)}</strong> <span class="muted-sm">/ ${fmtShort(threshold)}</span></div>
       <div class="callout ${noData ? "callout-blue" : isExempt ? "callout-ok" : "callout-warn"}" style="margin-bottom:8px">
         <strong>${esc(tx.regime_label)}</strong><br/>
         <span style="font-size:11.5px">Ngành ${esc(tx.industry_label)} · Hạn kê khai kỳ ${esc(tx.current_period)}: <strong>${esc(tx.filing_deadline.split("-").reverse().join("/"))}</strong></span>
