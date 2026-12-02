@@ -4,14 +4,22 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from backend.core.config import get_settings
 from backend.core.database import get_db
 from backend.core.security import require_roles
 from backend.schemas.common import ModuleStatusItem
 from backend.schemas.tax import OpeningRevenueRequest, TaxFilingCreateRequest
 from backend.services.cfo_service import get_owner_merchant
-from backend.services.tax_service import create_tax_filing_draft, get_tax_summary, set_opening_revenue
+from backend.services.tax_service import (
+    cashflow_csv,
+    cashflow_table,
+    create_tax_filing_draft,
+    get_tax_summary,
+    set_opening_revenue,
+)
 
 router = APIRouter(prefix="/tax", tags=["6. Tax 2026 Compliance (Ready)"])
 
@@ -53,3 +61,18 @@ def put_opening_revenue(
     """Tự khai doanh thu các tháng trước khi dùng Moni, để dự báo cả năm và ngưỡng 1 tỷ sát hơn."""
     merchant = get_owner_merchant(db, user)
     return set_opening_revenue(db, merchant, payload.year, payload.months, payload.note)
+
+
+@router.get("/cashflow")
+def read_cashflow_table(user=Depends(require_roles("owner")), db: Session = Depends(get_db)):
+    """Bảng dòng tiền trong năm đã phân loại: nhóm, kênh, có tính doanh thu thuế không, lý do, chứng từ."""
+    return cashflow_table(db, get_owner_merchant(db, user))
+
+
+@router.get("/cashflow.csv")
+def export_cashflow_csv(user=Depends(require_roles("owner")), db: Session = Depends(get_db)):
+    merchant = get_owner_merchant(db, user)
+    body = cashflow_csv(db, merchant)
+    year = get_settings().today.year
+    return Response(content=body.encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="dong-tien-{year}-{merchant.id}.csv"'})

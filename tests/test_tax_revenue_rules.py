@@ -200,6 +200,26 @@ class TaxRevenueRulesTests(unittest.TestCase):
         self.assertEqual(u2["status"], "passed")
         self.assertEqual(u2["passed_on"], f"{s['year']}-07-01")  # cộng dồn 7 x 150tr = 1,05 tỷ ở tháng 7
 
+    def test_08_cashflow_table_and_csv(self):
+        h = self.token("owner@moc.vn")
+        sale = self.add_entry("cafe_moc", direction="in", amount=120000, flow_type="sales_rev", category="pos_sale",
+                              note="=HYPERLINK(\"http://x\")")  # chặn công thức khi mở bằng Excel
+        t = self.client.get("/api/v1/tax/cashflow", headers=h).json()
+        groups = {g["group"] for g in t["groups"]}
+        self.assertTrue({"Doanh thu", "Chi phí"} <= groups)
+        row = next(r for r in t["rows"] if r["ref"] == f"L{sale}")
+        self.assertEqual((row["group"], row["taxable"], row["channel"]), ("Doanh thu", "Có", "QR MoMo"))
+        # Tổng nhóm Doanh thu + Giảm trừ khớp doanh thu thuần của Sổ Thuế
+        tot = {g["group"]: g["amount"] for g in t["groups"]}
+        s = self.summary(h)
+        self.assertEqual(tot["Doanh thu"] + tot.get("Giảm trừ doanh thu", 0), s["revenue_ytd"])
+        r = self.client.get("/api/v1/tax/cashflow.csv", headers=h)
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.text.startswith("\ufeffNgày,Giờ,Nhóm,Loại,Kênh"))
+        self.assertIn("'=HYPERLINK", r.text)
+        self.assertNotIn(",=HYPERLINK", r.text)
+        self.assertEqual(self.client.get("/api/v1/tax/cashflow.csv", headers=self.token("staff@moc.vn")).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -174,6 +174,7 @@ function logout() {
   appState.safetyOverview = null;
   appState.mlAudit = null;
   appState.taxSummary = null;
+  appState.taxCashflow = null;
   appState.staffShift = null;
   appState.vendorCheckResult = null;
   appState.vendorCheckDraft = null;
@@ -244,8 +245,9 @@ async function loadCfoRagStatus() {
 }
 
 async function loadTaxSummary() {
-  const { ok, data } = await apiRequest("/api/v1/tax/summary");
-  if (ok) appState.taxSummary = data;
+  const [sum, flow] = await Promise.all([apiRequest("/api/v1/tax/summary"), apiRequest("/api/v1/tax/cashflow")]);
+  if (sum.ok) appState.taxSummary = sum.data;
+  if (flow.ok) appState.taxCashflow = flow.data;
 }
 
 function markCashflowRagStale() {
@@ -1529,21 +1531,33 @@ async function saveOpeningRevenue(evt) {
   renderOwnerPhone();
 }
 
-// Xuất sổ doanh thu ra CSV (mở bằng Excel): mỗi dòng là một bút gốc.
-function exportTaxCsv() {
-  const tx = appState.taxSummary;
-  if (!tx) return;
-  const rows = [["Ngày", "Nguồn", "Số tiền (đ)", "Ghi chú"]];
-  (tx.revenue_sources || []).forEach((src) => src.entries.forEach((e) => rows.push([e.date, src.label, Math.round(e.amount), e.note || ""])));
-  (tx.refund_entries || []).forEach((e) => rows.push([e.date, "Hoàn tiền có đơn gốc", -Math.round(e.amount), e.note || ""]));
-  rows.sort((a, b) => (a[0] > b[0] ? 1 : a[0] < b[0] ? -1 : 0));
-  const csv = "﻿" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+// Xuất bảng dòng tiền đã phân loại ra CSV (máy chủ phân loại; mở bằng Excel đọc đúng tiếng Việt).
+async function exportTaxCsv() {
+  const res = await fetch("/api/v1/tax/cashflow.csv", { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) return showToast("Chưa xuất được file CSV.");
+  const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "dong-tien.csv";
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  a.download = `so-doanh-thu-${tx.year}-${tx.merchant_id}.csv`;
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+function renderCashflowGroupsCard() {
+  const t = appState.taxCashflow;
+  if (!t || !t.groups.length) return "";
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🗂️ Phân loại dòng tiền ${t.year}</h3>
+        <button class="btn-outline-sm" type="button" onclick="exportTaxCsv()">⬇ Xuất bảng CSV</button>
+      </div>
+      <div class="muted-sm" style="margin-bottom:6px">Mỗi bút trong ví được xếp vào một nhóm, ghi rõ có tính vào doanh thu thuế không và vì sao. File CSV có đủ ngày, kênh, đối tác, lý do, tình trạng chứng từ, mã bút.</div>
+      <div class="formula-box">
+        ${t.groups.map((g) => `<div class="formula-row"><span>${esc(g.group)} <span class="muted-sm">(${g.count} bút)</span></span><strong style="color:${g.amount < 0 ? "var(--crimson)" : "inherit"}">${g.amount < 0 ? "−" : ""}${fmtVnd(Math.abs(g.amount))}</strong></div>`).join("")}
+      </div>
+    </div>`;
 }
 
 // Ngưỡng 1 tỷ hiển thị như thanh "usage": đã dùng (đậm) + dự kiến đến cuối năm (nhạt) + bao giờ chạm ngưỡng.
@@ -1610,7 +1624,6 @@ function renderTaxSourcesCard(tx) {
       ${rows || `<div class="muted-sm">Chưa có doanh thu trong năm.</div>`}
       ${tx.linked_refunds_total ? `<div class="row-between muted-sm" style="margin-top:6px"><span>Trừ hoàn tiền có đơn gốc (${(tx.refund_entries || []).length} bút)</span><strong style="color:var(--crimson)">−${fmtVnd(tx.linked_refunds_total)}</strong></div>` : ""}
       <div class="kpi-3" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px">${q.map((x) => `<div class="formula-box" style="padding:8px"><div class="muted-sm" style="margin:0;font-size:10.5px">Quý ${x.quarter}</div><strong>${fmtShort(x.revenue)}</strong></div>`).join("")}</div>
-      ${srcs.length ? `<button class="btn-outline-sm" type="button" style="margin-top:8px" onclick="exportTaxCsv()">⬇ Xuất sổ doanh thu (CSV)</button>` : ""}
     </div>`;
 }
 
@@ -1716,6 +1729,7 @@ function renderTaxTab(cfo) {
 
     ${renderOpeningRevenueCard(tx)}
     ${renderTaxSourcesCard(tx)}
+    ${renderCashflowGroupsCard()}
 
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">

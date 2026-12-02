@@ -389,6 +389,94 @@ def get_tax_summary(db: Session, merchant: Merchant, year: Optional[int] = None)
     }
 
 
+# ============================================================== Phân loại dòng tiền (bảng chi tiết, CSV)
+CHANNEL_LABELS = {"momo_qr": "QR MoMo", "cash": "Tiền mặt", "bank_transfer": "Chuyển khoản", "momo_wallet": "Ví MoMo",
+                  "escrow_release": "Giải phóng tiền cọc", "momo_loan": "Khoản vay MoMo", "cod": "COD (sàn đối soát)",
+                  "tu_khai": "Tự khai (sổ giấy)"}
+DOC_LABELS = {"tax_eligible": "Có chứng từ, hợp lệ", "ready": "Hợp lệ", "cash_over_5m_warn": "Tiền mặt ≥ 5tr: thiếu chứng từ ngân hàng",
+              "missing_doc": "Thiếu hóa đơn / chứng từ", "pending_doc": "Chờ chứng từ", "tax_adjustment_linked": "Điều chỉnh có đơn gốc"}
+FLOW_LABELS = {"cogs": "Giá vốn / nhập hàng", "opex": "Chi phí vận hành", "refund": "Hoàn tiền", "customer_deposit": "Tiền cọc khách",
+               "loan_in": "Khoản vay", "sales_rev": "Doanh thu"}
+
+
+def classify_entry(e: LedgerEntry) -> Dict[str, Any]:
+    """Một dòng của bảng dòng tiền: nhóm, loại, có tính vào doanh thu thuế không và vì sao."""
+    amt = float(e.amount)
+    if e.direction == "in" and e.flow_type == "sales_rev":
+        if e.category == "cod_settlement":
+            group, taxable, reason, signed = "Tiền về (không cộng thêm)", "Không", "Đã tính bằng doanh thu gộp của lô COD", amt
+        else:
+            group, taxable, reason, signed = "Doanh thu", "Có", "Tiền bán hàng đã về", amt
+        kind = REVENUE_SOURCES.get(e.category, REVENUE_SOURCES["other_sales"])
+    elif _is_linked_revenue_refund(e):
+        group, kind, taxable, reason, signed = "Giảm trừ doanh thu", "Hoàn tiền có đơn gốc", "Trừ", "Hoàn cho khách, gắn đơn gốc", -amt
+    elif e.is_refund:
+        group, kind, taxable = "Hoàn tiền (không trừ)", "Hoàn tiền", "Không"
+        reason = "Hoàn cọc, cọc chưa từng là doanh thu" if e.category in NON_REVENUE_REFUND_CATEGORIES else "Không gắn đơn gốc"
+        signed = -amt
+    elif e.direction == "in":
+        group, kind, taxable = "Tiền vào không phải doanh thu", EXCLUDED_LABELS.get(e.flow_type, FLOW_LABELS.get(e.flow_type, e.flow_type)), "Không"
+        reason, signed = "Không phải tiền bán hàng", amt
+    else:
+        group, kind, taxable = "Chi phí", FLOW_LABELS.get(e.flow_type, e.flow_type), "—"
+        reason, signed = "Khoản chi, không ảnh hưởng doanh thu", -amt
+    return {"date": e.entry_date, "time": e.entry_time, "group": group, "kind": kind,
+            "channel": CHANNEL_LABELS.get(e.channel, e.channel), "counterparty": e.counterparty,
+            "amount": round(signed), "taxable": taxable, "reason": reason,
+            "doc_status": DOC_LABELS.get(e.tax_doc_status or "", e.tax_doc_status or ""), "note": e.note, "ref": f"L{e.id}"}
+
+
+def cashflow_table(db: Session, merchant: Merchant, year: Optional[int] = None) -> Dict[str, Any]:
+    """Toàn bộ dòng tiền trong năm đã phân loại, cộng các dòng COD gộp và doanh thu tự khai."""
+    year = year or get_settings().today.year
+    lines = revenue_lines(db, merchant, year)
+    rows = [classify_entry(e) for e in lines["entries"]]
+    for src in lines["sources"]:
+        if src["code"] in ("cod_gross", "opening"):
+            for x in src["entries"]:
+                rows.append({"date": x["date"], "time": "", "group": "Doanh thu", "kind": src["label"],
+                             "channel": CHANNEL_LABELS.get(x["channel"], x["channel"]), "counterparty": "",
+                             "amount": round(x["amount"]), "taxable": "Có",
+                             "reason": "Tự khai, chưa có giao dịch trong app" if src["code"] == "opening" else "Doanh thu gộp trước phí sàn",
+                             "doc_status": "Tự khai" if src["code"] == "opening" else "Đối soát sàn",
+                             "note": x["note"], "ref": str(x["id"])})
+    rows.sort(key=lambda r: (r["date"], r["time"]))
+    groups: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        g = groups.setdefault(r["group"], {"group": r["group"], "count": 0, "amount": 0})
+        g["count"] += 1
+        g["amount"] += r["amount"]
+    return {"year": year, "rows": rows, "groups": sorted(groups.values(), key=lambda g: -abs(g["amount"]))}
+
+
+CSV_COLUMNS = [("date", "Ngày"), ("time", "Giờ"), ("group", "Nhóm"), ("kind", "Loại"), ("channel", "Kênh"),
+               ("counterparty", "Đối tác"), ("amount", "Số tiền (đ)"), ("taxable", "Tính doanh thu thuế"),
+               ("reason", "Lý do"), ("doc_status", "Chứng từ"), ("note", "Ghi chú"), ("ref", "Mã bút")]
+
+
+def cashflow_csv(db: Session, merchant: Merchant, year: Optional[int] = None) -> str:
+    """CSV UTF-8 có BOM (Excel đọc đúng tiếng Việt). Ô bắt đầu bằng = + - @ được chặn để không thành công thức."""
+    import csv
+    import io
+
+    def cell(v: Any) -> Any:
+        if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            return "'" + v
+        return v
+
+    t = cashflow_table(db, merchant, year)
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow([h for _, h in CSV_COLUMNS])
+    for r in t["rows"]:
+        w.writerow([cell(r[k]) for k, _ in CSV_COLUMNS])
+    w.writerow([])
+    w.writerow(["Tổng theo nhóm", "", "", "", "", "", "", "", "", "", "", ""])
+    for g in t["groups"]:
+        w.writerow(["", "", g["group"], f"{g['count']} bút", "", "", g["amount"], "", "", "", "", ""])
+    return "﻿" + buf.getvalue()
+
+
 def annual_revenue_estimate(db: Session, merchant: Merchant) -> Dict[str, Any]:
     """Một nguồn số duy nhất cho module khác (khiên tin nhắn đọc cùng con số với Sổ Thuế)."""
     s = get_tax_summary(db, merchant)
