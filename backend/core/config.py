@@ -30,7 +30,8 @@ def _load_dotenv(env_path: Path) -> None:
         pass
 
 
-_load_dotenv(ROOT_DIR / ".env")
+if os.environ.get("MONI_SKIP_DOTENV") != "1":
+    _load_dotenv(ROOT_DIR / ".env")
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,11 @@ class Settings:
     @property
     def gemini_model(self) -> str:
         return os.environ.get("GEMINI_MODEL", "gemini-3.5-flash").strip()
+
+    @property
+    def moni_model(self) -> str:
+        val = os.environ.get("MONI_MODEL", "").strip()
+        return val or self.gemini_model
 
     @property
     def gemini_embedding_model(self) -> str:

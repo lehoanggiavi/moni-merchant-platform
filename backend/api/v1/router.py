@@ -13,7 +13,7 @@ from backend.schemas.common import ModuleStatusItem
 from backend.services.audit_service import write_audit_log
 from backend.services.bootstrap_service import DEMO_MERCHANT_IDS, reset_demo_data
 
-from . import admin, auth, b2b_shield, cfo, consumer, copilot, ml_audit, staff, tax_2026
+from . import admin, auth, b2b_shield, cfo, consumer, copilot, ml_audit, moni, staff, tax_2026
 
 api_v1_router = APIRouter(prefix="/api/v1")
 
@@ -29,6 +29,7 @@ api_v1_router.include_router(ml_audit.router)
 api_v1_router.include_router(tax_2026.router)
 api_v1_router.include_router(admin.router)
 api_v1_router.include_router(copilot.router)
+api_v1_router.include_router(moni.router)
 
 
 @api_v1_router.get("/system/modules", response_model=List[ModuleStatusItem], tags=["System"])
@@ -116,6 +117,19 @@ def list_system_modules() -> List[ModuleStatusItem]:
             allowed_roles=["owner"],
             next_endpoints=["POST /api/v1/copilot/ask", "POST /api/v1/copilot/apply-plan", "POST /api/v1/copilot/quick-cash"],
             notes="Đã hoàn thiện: đối chiếu số liệu thật, so sánh phương án xử lý thiếu hụt & mô phỏng lại trước khi duyệt.",
+        ),
+        ModuleStatusItem(
+            module="moni",
+            title="Trợ lý Chủ quán Moni AI (Hội thoại đa lượt + Tool Calling + Đề xuất xác nhận)",
+            state="ready",
+            allowed_roles=["owner"],
+            next_endpoints=[
+                "GET /api/v1/moni/conversations",
+                "GET /api/v1/moni/conversations/{id}",
+                "POST /api/v1/moni/chat",
+                "POST /api/v1/moni/actions/{id}/decision",
+            ],
+            notes="Hội thoại tổng hợp Dòng tiền, An toàn B2B, Hoàn tiền và Thuế 2026 qua Gemini Function Calling có xác nhận 2 bước.",
         ),
         ModuleStatusItem(
             module="consumer",

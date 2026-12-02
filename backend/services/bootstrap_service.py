@@ -16,6 +16,9 @@ from backend.models.entities import (
     IdempotencyRecord,
     LedgerEntry,
     Merchant,
+    MoniActionDraft,
+    MoniConversation,
+    MoniMessage,
     RedLabelCandidate,
     RiskEvent,
     SupplierInvoice,
@@ -667,7 +670,18 @@ def reset_demo_data(db: Session, merchant_id: Optional[str] = None) -> Dict[str,
     else:
         targets = list(DEMO_MERCHANT_IDS)
 
-    for model in (RiskEvent, LedgerEntry, SupplierInvoice, CustomerDebt, CustomerDeposit, CodBatch, TttTransfer):
+    for model in (
+        MoniActionDraft,
+        MoniMessage,
+        MoniConversation,
+        RiskEvent,
+        LedgerEntry,
+        SupplierInvoice,
+        CustomerDebt,
+        CustomerDeposit,
+        CodBatch,
+        TttTransfer,
+    ):
         db.query(model).filter(model.merchant_id.in_(targets)).delete(synchronize_session=False)
 
     # Clear idempotency keys belonging to target demo shops
