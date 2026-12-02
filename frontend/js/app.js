@@ -1681,7 +1681,7 @@ function renderThresholdUsage(tx, color) {
   return `
     <div class="usage">
       <div class="usage-top">
-        <div><span class="usage-pct">${u.used_pct}%</span><span class="usage-of">đã dùng</span></div>
+        <div><span class="usage-pct">${String(u.used_pct).replace(".", ",")}%</span><span class="usage-of">đã dùng</span></div>
         <span class="muted-sm" style="margin:0">Làm mới ${d(u.resets_on)}</span>
       </div>
       <div class="usage-bar" role="progressbar" aria-label="Đã dùng ngưỡng doanh thu" aria-valuenow="${u.used_pct}" aria-valuemin="0" aria-valuemax="100">
