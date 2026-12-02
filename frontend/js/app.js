@@ -619,16 +619,19 @@ function renderPayablesAndDebtsSection(cfo) {
     `
     : "";
 
-  const filteredPayables = (cfo.payables || []).filter(
-    (p) => appState.selectedPayableGroup === "all" || p.expense_group === appState.selectedPayableGroup
-  );
+  // Gọn: khoản chưa trả lên trước (gần hạn nhất trước), khoản đã trả xuống cuối; chỉ hiện 3 khoản đầu.
+  const filteredPayables = (cfo.payables || [])
+    .filter((p) => appState.selectedPayableGroup === "all" || p.expense_group === appState.selectedPayableGroup)
+    .slice()
+    .sort((a, b) => (a.status === "paid") - (b.status === "paid") || Number(a.days_left ?? 999) - Number(b.days_left ?? 999));
+  const PAYABLES_VISIBLE = 3;
   const pendingReviewInvIds = new Set(
     (appState.safetyOverview?.recent_events || [])
       .filter((e) => e.owner_feedback === "pending" && (e.decision === "HOLD" || e.decision === "CAUTION") && e.context?.invoice_id)
       .map((e) => Number(e.context.invoice_id))
   );
 
-  const payablesListHtml = filteredPayables
+  const payablesListHtml = (appState.showAllPayables ? filteredPayables : filteredPayables.slice(0, PAYABLES_VISIBLE))
     .map((p) => {
       const isPaid = p.status === "paid";
       const isHold = p.status === "on_hold_verification";
@@ -678,6 +681,7 @@ function renderPayablesAndDebtsSection(cfo) {
       ${groupButtons}
       ${addPayableForm}
       ${payablesListHtml || `<div class="muted-sm">Không có khoản phải trả nào trong nhóm này.</div>`}
+      ${filteredPayables.length > PAYABLES_VISIBLE ? `<button class="btn-outline-sm" type="button" style="width:100%;justify-content:center;margin-top:8px" onclick="appState.showAllPayables=!appState.showAllPayables;renderOwnerPhone()">${appState.showAllPayables ? "Thu gọn" : `Xem thêm ${filteredPayables.length - PAYABLES_VISIBLE} khoản (gồm khoản đã trả)`}</button>` : ""}
     </div>
   `;
 }
@@ -1561,7 +1565,7 @@ function renderRevenueByChannelCard() {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">📈 Doanh thu tháng ${Number(ym.slice(5))}/${ym.slice(0, 4)} theo kênh</h3>
+        <h3 class="card-h">📈 Doanh thu T${Number(ym.slice(5))}</h3>
         <strong>${fmtVnd(total)}</strong>
       </div>
       ${items.map(([ch, v]) => `
@@ -1569,7 +1573,7 @@ function renderRevenueByChannelCard() {
           <div class="row-between" style="font-size:12.5px"><span>${esc(ch)}</span><strong>${fmtVnd(v)}</strong></div>
           <div style="height:6px;background:#eef0f4;border-radius:999px;overflow:hidden;margin-top:3px"><div style="height:100%;width:${Math.round((Math.abs(v) / max) * 100)}%;background:${ch === "Tiền mặt" ? "var(--amber)" : "var(--momo-magenta)"}"></div></div>
         </div>`).join("")}
-      <div class="muted-sm" style="margin-top:6px">Cùng số với Sổ Thuế (đã trừ hoàn có đơn gốc). Tiền mặt nằm ở két nên không cộng vào số dư ví hay dự báo 14 ngày. <a href="#" onclick="switchOwnerTab('tax');return false">Xem Sổ Thuế →</a></div>
+      <div class="muted-sm" style="margin-top:6px">Tiền mặt ở két, không tính vào số dư ví. <a href="#" onclick="switchOwnerTab('tax');return false">Sổ Thuế →</a></div>
     </div>`;
 }
 
@@ -1582,7 +1586,7 @@ function renderCashflowGroupsCard() {
         <h3 class="card-h">🗂️ Phân loại dòng tiền ${t.year}</h3>
         <button class="btn-outline-sm" type="button" onclick="exportTaxCsv()">⬇ Xuất bảng CSV</button>
       </div>
-      <div class="muted-sm" style="margin-bottom:6px">Mỗi bút trong ví được xếp vào một nhóm, ghi rõ có tính vào doanh thu thuế không và vì sao. File CSV có đủ ngày, kênh, đối tác, lý do, tình trạng chứng từ, mã bút.</div>
+      <div class="muted-sm" style="margin-bottom:6px">File CSV có từng bút: kênh, có tính thuế không, lý do, chứng từ.</div>
       <div class="formula-box">
         ${t.groups.map((g) => `<div class="formula-row"><span>${esc(g.group)} <span class="muted-sm">(${g.count} bút)</span></span><strong style="color:${g.amount < 0 ? "var(--crimson)" : "inherit"}">${g.amount < 0 ? "−" : ""}${fmtVnd(Math.abs(g.amount))}</strong></div>`).join("")}
       </div>
@@ -1632,22 +1636,34 @@ async function declareCashRevenue(evt) {
   renderOwnerPhone();
 }
 
-function renderCashDeclareCard() {
+function renderOutsideRevenueCard(tx) {
+  const opening = renderOpeningRevenueCard(tx);
+  const openingTotal = tx.self_declared_revenue || 0;
   return `
     <div class="card">
-      <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">💵 Khai doanh thu tiền mặt</h3>
-        <span class="badge badge-warn">Tự khai</span>
-      </div>
-      <div class="muted-sm" style="margin-bottom:6px">Tiền mặt khách trả không đi qua ví. Khai vào đây để Sổ Thuế và thanh ngưỡng tính đủ; khoản này ghi nhãn tiền mặt, không làm đổi số dư ví.</div>
-      <form onsubmit="declareCashRevenue(event)">
+      <h3 class="card-h">💵 Doanh thu ngoài app</h3>
+      <div class="muted-sm" style="margin:2px 0 8px">Tiền mặt và sổ giấy không đi qua ví. Khai vào đây để ngưỡng tính đủ.</div>
+      <details class="more action">
+        <summary>Khai tiền mặt hôm nay</summary>
+        ${renderCashDeclareForm()}
+      </details>
+      ${opening ? `<details class="more action" ${tx.regime_code === "no_data" || appState.taxOpeningOpen ? "open" : ""}>
+        <summary>Tháng trước khi dùng Moni${openingTotal ? ` · đã khai ${fmtShort(openingTotal)}` : ""}</summary>
+        ${opening}
+      </details>` : ""}
+    </div>`;
+}
+
+function renderCashDeclareForm() {
+  return `
+      <form onsubmit="declareCashRevenue(event)" style="margin-top:8px">
         <div class="row-2">
           <div class="field" style="margin-bottom:6px"><label for="cashDeclAmt">Số tiền (đ)</label><input id="cashDeclAmt" class="input" inputmode="numeric" placeholder="VD: 1800000" /></div>
           <div class="field" style="margin-bottom:6px"><label for="cashDeclNote">Mô tả</label><input id="cashDeclNote" class="input" maxlength="120" placeholder="VD: bán lẻ buổi sáng" /></div>
         </div>
         <button class="btn-sm-momo" type="submit">Ghi doanh thu tiền mặt</button>
-      </form>
-    </div>`;
+        <div class="muted-sm">Ghi nhãn tiền mặt, tự khai; không làm đổi số dư ví.</div>
+      </form>`;
 }
 
 function renderThresholdUsage(tx, color) {
@@ -1657,24 +1673,23 @@ function renderThresholdUsage(tx, color) {
   const proj = Math.min(100, Math.max(used, u.projected_pct || 0));
   const d = (iso) => (iso ? iso.split("-").reverse().join("/") : "");
   let line;
-  if (u.status === "passed") line = `Đã vượt ngưỡng ${u.passed_on ? "từ " + d(u.passed_on) : ""}. Từ đây doanh thu phải kê khai, nộp thuế.`;
-  else if (u.status === "will_pass") line = `Với nhịp ${fmtShort(u.daily_rate)}/ngày, sẽ chạm ngưỡng khoảng <strong>${d(u.eta_date)}</strong> (còn ${u.days_left} ngày).`;
-  else if (u.status === "no_data") line = "Chưa có dữ liệu để dự đoán ngày chạm ngưỡng.";
-  else if (u.eta_date) line = `Còn ${fmtShort(u.remaining)} nữa mới chạm (khoảng ${u.days_left} ngày, sau 31/12): năm nay dự kiến chưa vượt.`;
-  else line = `Còn ${fmtShort(u.remaining)} nữa mới chạm ngưỡng.`;
+  if (u.status === "passed") line = `Đã vượt ngưỡng${u.passed_on ? " từ " + d(u.passed_on) : ""}`;
+  else if (u.status === "will_pass") line = `Dự kiến chạm ngưỡng <strong>${d(u.eta_date)}</strong> · còn ${u.days_left} ngày`;
+  else if (u.status === "no_data") line = "Chưa có dữ liệu để dự đoán";
+  else line = `Còn ${fmtShort(u.remaining)} · năm nay dự kiến chưa vượt`;
+  const missing = tx.projection?.missing_months || [];
   return `
-    <div style="margin:4px 0 6px">
-      <div class="row-between" style="font-size:12.5px;margin-bottom:4px">
-        <span>Đã dùng <strong>${u.used_pct}%</strong> ngưỡng năm ${tx.year} · ${fmtShort(u.used)}</span>
+    <div class="usage">
+      <div class="usage-top">
+        <div><span class="usage-pct">${u.used_pct}%</span><span class="usage-of">đã dùng</span></div>
         <span class="muted-sm" style="margin:0">Làm mới ${d(u.resets_on)}</span>
       </div>
-      <div style="position:relative;height:12px;background:#eef0f4;border-radius:999px;overflow:hidden" role="progressbar" aria-label="Đã dùng ngưỡng doanh thu" aria-valuenow="${u.used_pct}" aria-valuemin="0" aria-valuemax="100">
-        <div title="Dự kiến đến cuối năm: ${u.projected_pct}%" style="position:absolute;inset:0 auto 0 0;width:${proj}%;background:${color};opacity:.28"></div>
-        <div title="Đã dùng: ${u.used_pct}%" style="position:absolute;inset:0 auto 0 0;width:${used}%;background:${color}"></div>
+      <div class="usage-bar" role="progressbar" aria-label="Đã dùng ngưỡng doanh thu" aria-valuenow="${u.used_pct}" aria-valuemin="0" aria-valuemax="100">
+        <div class="usage-proj" style="width:${proj}%;background:${color}" title="Dự kiến cuối năm ${u.projected_pct}%"></div>
+        <div class="usage-used" style="width:${used}%;background:${color}" title="Đã dùng ${u.used_pct}%"></div>
       </div>
-      <div class="row-between muted-sm" style="margin:3px 0 0;font-size:11px"><span>■ đã dùng · <span style="opacity:.5">■</span> dự kiến cuối năm ${u.projected_pct}%</span><span>${fmtShort(tx.threshold)}</span></div>
-      <div style="font-size:12.5px;margin-top:6px">${line}</div>
-      ${(tx.projection?.missing_months || []).length ? `<div class="muted-sm" style="margin-top:4px">"Đã dùng" chưa gồm tháng ${tx.projection.missing_months[0]}–${tx.projection.missing_months.at(-1)} (trước khi dùng Moni). Khai các tháng này ở thẻ bên dưới để thanh ngưỡng đúng với thực tế.</div>` : ""}
+      <div class="usage-line">${line}</div>
+      ${missing.length ? `<div class="muted-sm" style="margin:4px 0 0">Chưa gồm tháng ${missing[0]}–${missing.at(-1)}: khai ở mục "Doanh thu ngoài app" để đủ năm.</div>` : ""}
     </div>`;
 }
 
@@ -1710,7 +1725,7 @@ function renderTaxSourcesCard(tx) {
         <h3 class="card-h">🔎 Doanh thu ${tx.year} lấy từ đâu</h3>
         <strong>${fmtVnd(tx.revenue_ytd)}</strong>
       </div>
-      <div class="muted-sm" style="margin-bottom:6px">Bấm từng dòng để xem bút gốc. Mỗi khoản chỉ tính một lần, lúc tiền về: bán chịu tính khi khách trả, tiền cọc tính khi làm xong dịch vụ, COD tính tổng đơn trước phí sàn.</div>
+      <div class="muted-sm" style="margin-bottom:6px">Bấm từng nguồn để xem bút gốc. Mỗi khoản tính một lần, lúc tiền về.</div>
       ${rows || `<div class="muted-sm">Chưa có doanh thu trong năm.</div>`}
       ${tx.linked_refunds_total ? `<div class="row-between muted-sm" style="margin-top:6px"><span>Trừ hoàn tiền có đơn gốc (${(tx.refund_entries || []).length} bút)</span><strong style="color:var(--crimson)">−${fmtVnd(tx.linked_refunds_total)}</strong></div>` : ""}
       <div class="kpi-3" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px">${q.map((x) => `<div class="formula-box" style="padding:8px"><div class="muted-sm" style="margin:0;font-size:10.5px">Quý ${x.quarter}</div><strong>${fmtShort(x.revenue)}</strong></div>`).join("")}</div>
@@ -1725,22 +1740,12 @@ function renderOpeningRevenueCard(tx) {
   if (!months.length) return "";
   const existing = {};
   ((tx.revenue_sources || []).find((x) => x.code === "opening")?.entries || []).forEach((e) => (existing[Number(e.date.slice(5, 7))] = e.amount));
-  const missing = p.missing_months || [];
-  const open = appState.taxOpeningOpen || tx.regime_code === "no_data";
   return `
-    <div class="card">
-      <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">📒 Doanh thu trước khi dùng Moni</h3>
-        ${!Object.keys(existing).length && (missing.length || tx.regime_code === "no_data") ? `<span class="badge badge-warn">Chưa khai</span>` : missing.length ? `<span class="badge badge-warn">Thiếu ${missing.length} tháng</span>` : `<span class="badge badge-ok">Đủ từ tháng 1</span>`}
-      </div>
-      <div class="muted-sm" style="margin-bottom:6px">Ngưỡng 1 tỷ tính trên doanh thu cả năm. Các tháng trước khi dùng Moni (sổ giấy) do chủ quán tự khai, luôn ghi nhãn <b>tự khai</b>, không vào sổ quỹ hay dòng tiền.</div>
-      ${open
-        ? `<form onsubmit="saveOpeningRevenue(event)">
-            <div class="row-2">${months.map((m) => `<div class="field" style="margin-bottom:6px"><label for="om${m}">Tháng ${m}</label><input id="om${m}" class="input" inputmode="numeric" data-open-month="${m}" placeholder="0" value="${existing[m] ? Math.round(existing[m]) : ""}" /></div>`).join("")}</div>
-            <button class="btn-sm-momo" type="submit">Lưu doanh thu tự khai</button>
-          </form>`
-        : `<button class="btn-outline-sm" type="button" onclick="appState.taxOpeningOpen=true;renderOwnerPhone()">${Object.keys(existing).length ? "Sửa doanh thu tự khai" : "Khai doanh thu các tháng trước"}</button>`}
-    </div>`;
+    <form onsubmit="saveOpeningRevenue(event)" style="margin-top:8px">
+      <div class="month-grid">${months.map((m) => `<div class="field" style="margin:0"><label for="om${m}">T${m}</label><input id="om${m}" class="input" inputmode="numeric" data-open-month="${m}" placeholder="0" value="${existing[m] ? Math.round(existing[m]) : ""}" /></div>`).join("")}</div>
+      <button class="btn-sm-momo" type="submit" style="margin-top:8px">Lưu doanh thu tự khai</button>
+      <div class="muted-sm">Ghi nhãn "tự khai", không vào sổ quỹ hay dòng tiền.</div>
+    </form>`;
 }
 
 function renderTaxTab(cfo) {
@@ -1799,11 +1804,14 @@ function renderTaxTab(cfo) {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">📊 Thước đo Ngưỡng 1 tỷ (NĐ 68 &amp; NĐ 141)</h3>
-        <span class="badge ${isExempt ? "badge-ok" : "badge-warn"}">${pct}% ngưỡng</span>
+        <h3 class="card-h">📊 Ngưỡng 1 tỷ · ${tx.year}</h3>
+        <span class="badge ${noData ? "badge-pink" : isExempt ? "badge-ok" : "badge-warn"}">${noData ? "Chưa có dữ liệu" : isExempt ? "Miễn thuế" : tx.regime_code === "income_method_over_3b" ? "Trên 3 tỷ" : "Phải kê khai"}</span>
       </div>
       ${renderThresholdUsage(tx, barColor)}
-      <div style="font-size:12.5px;margin:2px 0 8px">Ước tính cả năm: <strong style="color:${barColor}">${fmtVnd(annEst)}</strong> <span class="muted-sm">/ ${fmtShort(threshold)}</span></div>
+      <div class="kv-line"><span>Ước tính cả năm</span><strong>${fmtVnd(annEst)}</strong></div>
+      <div class="kv-line"><span>Hạn kê khai ${esc(tx.current_period)}</span><strong>${esc(tx.filing_deadline.split("-").reverse().join("/"))}</strong></div>
+      <details class="more">
+        <summary>Cách tính và căn cứ</summary>
       <div class="callout ${noData ? "callout-blue" : isExempt ? "callout-ok" : "callout-warn"}" style="margin-bottom:8px">
         <strong>${esc(tx.regime_label)}</strong><br/>
         <span style="font-size:11.5px">Ngành ${esc(tx.industry_label)} · Hạn kê khai kỳ ${esc(tx.current_period)}: <strong>${esc(tx.filing_deadline.split("-").reverse().join("/"))}</strong></span>
@@ -1819,16 +1827,16 @@ function renderTaxTab(cfo) {
         </div>
       </div>
       <div class="muted-sm" style="margin-top:6px">${taxProjectionText(tx)}${tx.estimate_verified ? "" : " Thuế là <b>ước tính</b> theo cấu hình, chưa đối chiếu văn bản gốc."}</div>
+      </details>
     </div>
 
-    ${renderCashDeclareCard()}
-    ${renderOpeningRevenueCard(tx)}
+    ${renderOutsideRevenueCard(tx)}
     ${renderTaxSourcesCard(tx)}
     ${renderCashflowGroupsCard()}
 
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">🧾 Soi chứng từ chi phí (NĐ 68 · Tiền mặt ≥ 5tr)</h3>
+        <h3 class="card-h">🧾 Chứng từ chi phí</h3>
         <span class="badge ${(aud.cash_over_5m_count || 0) + (aud.missing_doc_count || 0) > 0 ? "badge-warn" : "badge-ok"}">${(aud.cash_over_5m_count || 0) + (aud.missing_doc_count || 0)} lưu ý</span>
       </div>
       <div class="formula-box">
@@ -1845,12 +1853,15 @@ function renderTaxTab(cfo) {
         <span class="badge badge-pink">${isExempt ? "0đ thuế" : fmtShort(tx.est_quarter_total_tax)}</span>
       </div>
       <div class="muted-sm">Mức thuế ước tính quý: GTGT <strong>${fmtVnd(tx.est_quarter_vat)}</strong> (${(Number(tx.vat_rate || 0) * 100).toFixed(1)}%) + TNCN <strong>${fmtVnd(tx.est_quarter_pit)}</strong> (${(Number(tx.pit_rate || 0) * 100).toFixed(1)}%).</div>
+      <details class="more action">
+        <summary>Lập nháp tờ khai kỳ ${esc(tx.current_period)}</summary>
       <div class="row-2" style="margin-top:8px">
         <div class="field"><label>Kỳ kê khai</label><input id="taxPeriodInput" class="input" value="${esc(tx.current_period)}"/></div>
         <div class="field"><label>Doanh thu kê khai quý (đ)</label><input id="taxRevInput" type="number" class="input" value="${Math.round(tx.quarter_est_revenue || 0)}"/></div>
       </div>
       <div class="field"><label>Ghi chú tờ khai</label><input id="taxNoteInput" class="input" value="Nháp tờ khai 01/CNKD đối chiếu sổ CFO Moni"/></div>
       <button class="btn-momo btn-full" type="button" onclick="submitTaxFilingDraft()">Lưu nháp tờ khai 01/CNKD</button>
+      </details>
       <div style="margin-top:10px">
         <strong style="font-size:12.5px">Lịch sử nháp đã lưu (${filings.length})</strong>
         <div style="margin-top:6px">${filingsHtml}</div>

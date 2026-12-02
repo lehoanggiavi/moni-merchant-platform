@@ -91,13 +91,13 @@ def _serialize_filing(f: TaxFiling) -> Dict[str, Any]:
 # Mỗi khoản doanh thu tính MỘT lần, lúc tiền về: bán chịu tính khi khách trả nợ (debt_collection),
 # tiền cọc tính khi dịch vụ hoàn tất (service_completed), COD tính doanh thu gộp của lô đã đối soát.
 REVENUE_SOURCES: Dict[str, str] = {
-    "pos_sale": "Bán hàng tại quầy (QR, tiền mặt, POS)",
-    "consumer_qr": "Khách quét QR MoMo",
-    "debt_collection": "Thu nợ bán chịu (tính lúc tiền về)",
-    "service_completed": "Dịch vụ hoàn tất (chuyển từ tiền cọc)",
-    "quick_cash": "Ghi nhanh trong Moni (gồm tiền mặt tự khai)",
-    "cod_gross": "Đơn COD đã đối soát (doanh thu gộp trước phí sàn)",
-    "opening": "Tự khai: doanh thu trước khi dùng Moni (sổ giấy)",
+    "pos_sale": "Bán tại quầy",
+    "consumer_qr": "Khách quét QR",
+    "debt_collection": "Thu nợ bán chịu",
+    "service_completed": "Dịch vụ hoàn tất (từ tiền cọc)",
+    "quick_cash": "Ghi nhanh trong Moni",
+    "cod_gross": "COD đã đối soát (trước phí sàn)",
+    "opening": "Tự khai sổ giấy",
     "other_sales": "Doanh thu khác",
 }
 EXCLUDED_LABELS = {
