@@ -1544,6 +1544,35 @@ async function exportTaxCsv() {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
+// Dòng tiền: doanh thu tháng này theo kênh (lấy từ bảng phân loại của Sổ Thuế). Chỉ hiển thị:
+// tiền mặt nằm ở két, không cộng vào số dư ví hay dự báo 14 ngày.
+function renderRevenueByChannelCard() {
+  const t = appState.taxCashflow;
+  const today = appState.taxSummary?.today;
+  if (!t || !today) return "";
+  const ym = today.slice(0, 7);
+  const rows = t.rows.filter((r) => r.date.startsWith(ym) && (r.group === "Doanh thu" || r.group === "Giảm trừ doanh thu"));
+  if (!rows.length) return "";
+  const by = {};
+  rows.forEach((r) => (by[r.channel] = (by[r.channel] || 0) + r.amount));
+  const items = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  const total = items.reduce((a, [, v]) => a + v, 0);
+  const max = Math.max(1, ...items.map(([, v]) => Math.abs(v)));
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">📈 Doanh thu tháng ${Number(ym.slice(5))}/${ym.slice(0, 4)} theo kênh</h3>
+        <strong>${fmtVnd(total)}</strong>
+      </div>
+      ${items.map(([ch, v]) => `
+        <div style="margin:6px 0">
+          <div class="row-between" style="font-size:12.5px"><span>${esc(ch)}</span><strong>${fmtVnd(v)}</strong></div>
+          <div style="height:6px;background:#eef0f4;border-radius:999px;overflow:hidden;margin-top:3px"><div style="height:100%;width:${Math.round((Math.abs(v) / max) * 100)}%;background:${ch === "Tiền mặt" ? "var(--amber)" : "var(--momo-magenta)"}"></div></div>
+        </div>`).join("")}
+      <div class="muted-sm" style="margin-top:6px">Cùng số với Sổ Thuế (đã trừ hoàn có đơn gốc). Tiền mặt nằm ở két nên không cộng vào số dư ví hay dự báo 14 ngày. <a href="#" onclick="switchOwnerTab('tax');return false">Xem Sổ Thuế →</a></div>
+    </div>`;
+}
+
 function renderCashflowGroupsCard() {
   const t = appState.taxCashflow;
   if (!t || !t.groups.length) return "";
@@ -2085,6 +2114,7 @@ function renderOwnerPhone() {
         </div>
 
         ${renderIndustrySpecialCards(cfo)}
+        ${renderRevenueByChannelCard()}
         ${renderPayablesAndDebtsSection(cfo)}
 
         <div class="card">
