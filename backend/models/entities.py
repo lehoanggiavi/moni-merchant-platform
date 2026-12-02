@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Optional
+import uuid
 
 from sqlalchemy import (
     Boolean,
@@ -263,4 +264,58 @@ class RiskEvent(Base):
     context_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     owner_feedback: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)  # pending | confirmed_fraud | false_positive | resolved
     created_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class MoniConversation(Base):
+    """Persistent multi-turn conversation thread for the Moni AI owner assistant."""
+
+    __tablename__ = "moni_conversations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: uuid.uuid4().hex)
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(180), default="Trợ lý Moni", nullable=False)
+    focus_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class MoniMessage(Base):
+    """Individual user/assistant message inside a MoniConversation."""
+
+    __tablename__ = "moni_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("moni_conversations.id"), index=True, nullable=False)
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(24), nullable=False)  # user | assistant
+    content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tool_trace_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    sources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    suggested_prompts_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    mode: Mapped[str] = mapped_column(String(32), default="deterministic_fallback", nullable=False)
+    model: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class MoniActionDraft(Base):
+    """Pending or completed action draft created by Moni AI requiring explicit owner confirmation."""
+
+    __tablename__ = "moni_action_drafts"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: uuid.uuid4().hex)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("moni_conversations.id"), index=True, nullable=False)
+    merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    action_type: Mapped[str] = mapped_column(String(64), nullable=False)  # ttt_sweep | apply_cfo_plan | resolve_risk_event | quick_cash
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="pending_confirm", index=True, nullable=False)
+    result_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

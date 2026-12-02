@@ -53,6 +53,16 @@ const appState = {
   cfoRagShowSources: false,
   cfoRagStale: false,
   cfoRagQuestion: "Dòng tiền 14 ngày tới có an toàn không và nên ưu tiên xử lý khoản nào?",
+  moniSubTab: "chat", // chat | planner
+  moniConversations: [],
+  moniConversationId: null,
+  moniMessages: [],
+  moniDrafts: [],
+  moniLoading: false,
+  moniInput: "",
+  moniModeNote: "",
+  moniShowSources: {},
+  moniSuggestedPrompts: [],
 };
 
 function formatLastUpdated(dateObj) {
@@ -202,6 +212,16 @@ function logout() {
   appState.cfoRagLoading = false;
   appState.cfoRagShowSources = false;
   appState.cfoRagStale = false;
+  appState.moniSubTab = "chat";
+  appState.moniConversations = [];
+  appState.moniConversationId = null;
+  appState.moniMessages = [];
+  appState.moniDrafts = [];
+  appState.moniLoading = false;
+  appState.moniInput = "";
+  appState.moniModeNote = "";
+  appState.moniShowSources = {};
+  appState.moniSuggestedPrompts = [];
   document.getElementById("mobileStage").classList.remove("hidden");
   document.getElementById("authView").classList.remove("hidden");
   document.getElementById("appPhoneView").classList.add("hidden");
@@ -279,7 +299,7 @@ async function switchOwnerTab(tab) {
   appState.ownerTab = tab;
   renderOwnerPhone();
   if (tab === "copilot") {
-    await Promise.all([loadCopilotStatus(), refreshOwnerData(false)]);
+    await Promise.all([loadCopilotStatus(), loadMoniConversations(), refreshOwnerData(false)]);
   } else {
     await refreshOwnerData(false);
   }
@@ -1190,7 +1210,10 @@ function renderSafetyTab(cfo) {
       <div class="card">
         <div class="row-between" style="margin-bottom:6px">
           <h3 class="card-h">📥 Yêu cầu mới NCC &amp; bên ngoài gửi tới</h3>
-          <span class="badge badge-pink">Hộp thư đến</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="btn-outline-sm" type="button" onclick="askMoniWithContext('Giải thích các cảnh báo an toàn đang chờ và tác động lên dòng tiền 14 ngày', {current_tab:'safety'})">✨ Hỏi Moni</button>
+            <span class="badge badge-pink">Hộp thư đến</span>
+          </div>
         </div>
         <div class="muted-sm">Các đề nghị chuyển khoản, hóa đơn gửi trùng hoặc tin nhắn lạ từ bên ngoài gửi tới máy chủ quán.</div>
         <div class="list-item">
@@ -1805,7 +1828,10 @@ function renderTaxTab(cfo) {
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
         <h3 class="card-h">📊 Ngưỡng 1 tỷ · ${tx.year}</h3>
-        <span class="badge ${noData ? "badge-pink" : isExempt ? "badge-ok" : "badge-warn"}">${noData ? "Chưa có dữ liệu" : isExempt ? "Miễn thuế" : tx.regime_code === "income_method_over_3b" ? "Trên 3 tỷ" : "Phải kê khai"}</span>
+        <div style="display:flex;gap:6px;align-items:center">
+          <button class="btn-outline-sm" type="button" onclick="askMoniWithContext('Kiểm tra ngưỡng thuế 1 tỷ, khoản chi tiền mặt trên 5 triệu và hạn nộp kỳ này', {current_tab:'tax'})">✨ Hỏi Moni</button>
+          <span class="badge ${noData ? "badge-pink" : isExempt ? "badge-ok" : "badge-warn"}">${noData ? "Chưa có dữ liệu" : isExempt ? "Miễn thuế" : tx.regime_code === "income_method_over_3b" ? "Trên 3 tỷ" : "Phải kê khai"}</span>
+        </div>
       </div>
       ${renderThresholdUsage(tx, barColor)}
       <div class="kv-line"><span>Ước tính cả năm</span><strong>${fmtVnd(annEst)}</strong></div>
@@ -1888,7 +1914,159 @@ async function submitTaxFilingDraft() {
   showToast(data.message || "Đã lưu nháp tờ khai 01/CNKD!");
 }
 
+function renderMoniChatPanel(cfo) {
+  const convs = appState.moniConversations || [];
+  const msgs = appState.moniMessages || [];
+  const drafts = appState.moniDrafts || [];
+
+  const convSelectHtml = convs.length
+    ? `
+      <select class="input" style="font-size:11.5px;padding:6px 8px;flex:1" onchange="openMoniConversation(this.value)">
+        <option value="">-- Chọn hội thoại gần đây (${convs.length}) --</option>
+        ${convs
+          .map(
+            (c) =>
+              `<option value="${esc(c.conversation_id)}" ${c.conversation_id === appState.moniConversationId ? "selected" : ""}>${esc(c.title)} (${c.message_count} tin)</option>`
+          )
+          .join("")}
+      </select>
+    `
+    : `<span class="muted-sm" style="margin:0;flex:1">Cuộc trò chuyện mới</span>`;
+
+  const starterChips = `
+    <div class="quick-chips" style="margin:6px 0 8px">
+      <button class="qchip" type="button" onclick="sendMoniChat('Tổng hợp nhanh tình hình tiền, cảnh báo và thuế hôm nay')">📊 Tổng quan hôm nay</button>
+      <button class="qchip" type="button" onclick="sendMoniChat('Dòng tiền 14 ngày tới có thiếu hụt không và nên mô phỏng xử lý thế nào?')">🛟 Dòng tiền 14 ngày</button>
+      <button class="qchip" type="button" onclick="sendMoniChat('Có cảnh báo an toàn B2B hoặc hoàn tiền nào đang chờ xử lý?')">🛡️ Soi rủi ro B2B/POS</button>
+      <button class="qchip" type="button" onclick="sendMoniChat('Doanh thu hiện tại đã gần ngưỡng thuế 1 tỷ chưa và có khoản chi tiền mặt 5tr nào lỗi không?')">🧾 Thuế 2026 &amp; NĐ 68</button>
+    </div>
+  `;
+
+  const msgsHtml = msgs.length
+    ? msgs
+        .map((m, idx) => {
+          if (m.role === "user") {
+            return `<div class="moni-msg-user">${esc(m.content)}</div>`;
+          }
+          const sources = m.sources || [];
+          const trace = m.tool_trace || [];
+          const msgKey = String(m.id || idx);
+          const showSrc = Boolean(appState.moniShowSources[msgKey]);
+          const modeLabel = m.mode === "gemini_tools" ? `✨ ${esc(m.model || "Gemini")}` : "🧮 Sổ liệu trực tiếp";
+          const toolBadges = trace.length
+            ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${trace
+                .map((t) => `<span class="badge ${t.ok ? "badge-ok" : "badge-warn"}" style="font-size:10px">${esc(t.tool)}</span>`)
+                .join("")}</div>`
+            : "";
+          const srcToggle = sources.length
+            ? `<div style="margin-top:6px"><button class="link-btn-sm" type="button" onclick="toggleMoniMsgSources('${esc(msgKey)}')">${showSrc ? "Ẩn nguồn đối chiếu" : `Xem ${sources.length} nguồn đối chiếu`}</button></div>`
+            : "";
+          const srcPanel =
+            sources.length && showSrc
+              ? `<div style="margin-top:6px">${sources
+                  .map(
+                    (s) => `
+                <div class="rag-source-item">
+                  <div class="row-between">
+                    <strong>${esc(s.title)}</strong>
+                    <button class="btn-outline-sm" style="padding:2px 7px;font-size:10.5px" type="button" onclick="switchOwnerTab('${safeMoniTargetTab(s.target_tab)}')">Mở tab</button>
+                  </div>
+                  <div class="muted-sm" style="margin:3px 0 0">${esc(s.snippet)}</div>
+                </div>
+              `
+                  )
+                  .join("")}</div>`
+              : "";
+          return `
+            <div class="moni-msg-bot">
+              <div class="row-between" style="margin-bottom:4px">
+                <strong style="font-size:11.5px;color:var(--momo-magenta)">Moni AI</strong>
+                <span class="badge badge-pink" style="font-size:10px">${modeLabel}</span>
+              </div>
+              <div>${fmtRichText(m.content)}</div>
+              ${toolBadges}
+              ${srcToggle}
+              ${srcPanel}
+            </div>
+          `;
+        })
+        .join("")
+    : `<div class="callout callout-blue" style="margin:6px 0">Hỏi Moni bằng tiếng Việt tự nhiên về số dư, hóa đơn NCC, cảnh báo B2B, tin nhắn lạ, hoặc Thuế HKD 2026. Mọi thao tác chuyển tiền đều cần bạn bấm Xác nhận.</div>`;
+
+  const draftsHtml = drafts.length
+    ? drafts
+        .map((d) => {
+          const isPending = d.status === "pending_confirm";
+          const cls = d.status === "executed" ? "moni-draft-card done" : isPending ? "moni-draft-card" : "moni-draft-card muted";
+          const badge =
+            d.status === "pending_confirm"
+              ? `<span class="badge badge-warn">Chờ xác nhận</span>`
+              : d.status === "executed"
+              ? `<span class="badge badge-ok">Đã thực thi</span>`
+              : `<span class="badge badge-danger">${esc(d.status)}</span>`;
+          const actions = isPending
+            ? `<div class="row-2" style="margin-top:8px">
+                <button class="btn-emerald" type="button" onclick="decideMoniActionDraft('${esc(d.action_id)}', 'confirm')">✅ Xác nhận</button>
+                <button class="btn-outline-sm" type="button" onclick="decideMoniActionDraft('${esc(d.action_id)}', 'cancel')">✕ Hủy</button>
+              </div>`
+            : d.result?.message
+            ? `<div class="muted-sm" style="margin:4px 0 0;color:var(--emerald)">${esc(d.result.message)}</div>`
+            : "";
+          return `
+            <div class="${cls}">
+              <div class="row-between">
+                <strong style="font-size:12.5px">⚡ ${esc(d.title)}</strong>
+                ${badge}
+              </div>
+              <div class="muted-sm" style="margin:4px 0 0">${esc(d.summary)}</div>
+              ${actions}
+            </div>
+          `;
+        })
+        .join("")
+    : "";
+
+  const lastBot = [...msgs].reverse().find((m) => m.role === "assistant");
+  appState.moniSuggestedPrompts = Array.isArray(lastBot?.suggested_prompts) ? lastBot.suggested_prompts : [];
+  const followups = appState.moniSuggestedPrompts.length
+    ? `<div class="quick-chips" style="margin-top:8px">${appState.moniSuggestedPrompts
+        .map((p, idx) => `<button class="qchip" type="button" onclick="sendMoniSuggestedPrompt(${idx})">${esc(p)}</button>`)
+        .join("")}</div>`
+    : "";
+
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">💬 Hội thoại cùng Moni AI</h3>
+        <button class="btn-outline-sm" type="button" onclick="startNewMoniConversation()">+ Mới</button>
+      </div>
+      <div class="row-between" style="gap:6px;margin-bottom:6px">${convSelectHtml}</div>
+      ${appState.moniModeNote ? `<div class="muted-sm" style="font-size:11px;margin-bottom:4px">${esc(appState.moniModeNote)}</div>` : ""}
+      ${starterChips}
+      <div class="moni-chat-feed" id="moniChatFeed">${msgsHtml}</div>
+      ${appState.moniLoading ? `<div class="callout callout-blue" style="margin-top:8px">⏳ Moni đang đối chiếu số liệu từ các sổ...</div>` : ""}
+      ${draftsHtml}
+      ${followups}
+      <div style="margin-top:10px;display:flex;gap:6px;align-items:flex-end">
+        <textarea id="moniChatInput" class="input" rows="2" style="flex:1" oninput="appState.moniInput=this.value" placeholder="Hỏi Moni về dòng tiền, công nợ, cảnh báo an toàn hoặc thuế 2026...">${esc(appState.moniInput)}</textarea>
+        <button class="btn-momo" type="button" onclick="sendMoniChat()" ${appState.moniLoading ? "disabled" : ""}>Gửi</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderCopilotTab(cfo) {
+  const sub = appState.moniSubTab || "chat";
+  const subTabsHtml = `
+    <div class="moni-subtabs">
+      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">💬 Hội thoại Moni</button>
+      <button class="moni-subtab-btn ${sub === "planner" ? "active" : ""}" type="button" onclick="appState.moniSubTab='planner';renderOwnerPhone()">📊 Kế hoạch CFO</button>
+    </div>
+  `;
+  if (sub === "chat") {
+    return `${subTabsHtml}${renderMoniChatPanel(cfo)}`;
+  }
+
   const statusNote = appState.copilotStatus?.notes || "";
   const res = appState.copilotPlanResult;
   const fc = cfo?.forecast;
@@ -1964,6 +2142,7 @@ function renderCopilotTab(cfo) {
     : "";
 
   return `
+    ${subTabsHtml}
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
         <h3 class="card-h">✨ Trợ lý Lập kế hoạch Moni CFO</h3>
@@ -3051,6 +3230,16 @@ async function resetDemoDataAction(merchantId = null) {
   appState.copilotPlanResult = null;
   appState.cfoRagResult = null;
   appState.cfoRagShowSources = false;
+  appState.moniSubTab = "chat";
+  appState.moniConversations = [];
+  appState.moniConversationId = null;
+  appState.moniMessages = [];
+  appState.moniDrafts = [];
+  appState.moniLoading = false;
+  appState.moniInput = "";
+  appState.moniModeNote = "";
+  appState.moniShowSources = {};
+  appState.moniSuggestedPrompts = [];
   closeConfirmSheet();
 
   const u = appState.user;
@@ -3104,8 +3293,114 @@ function openRagPlanConfirmSheet() {
 async function openMoniDeficitPlanner() {
   const q = "Lập phương án xử lý thiếu hụt dòng tiền 14 ngày tới và xếp thứ tự ưu tiên trả nợ";
   appState.copilotQuestion = q;
+  appState.moniSubTab = "planner";
   await switchOwnerTab("copilot");
   await askCopilotPlanner(q);
+}
+
+async function loadMoniConversations() {
+  const { ok, data } = await apiRequest("/api/v1/moni/conversations");
+  if (ok) appState.moniConversations = data.conversations || [];
+}
+
+async function openMoniConversation(convId) {
+  if (!convId) {
+    startNewMoniConversation();
+    return;
+  }
+  const { ok, data } = await apiRequest(`/api/v1/moni/conversations/${encodeURIComponent(convId)}`);
+  if (!ok) return showToast(data?.detail || "Không tải được hội thoại Moni.");
+  appState.moniConversationId = data.conversation.conversation_id;
+  appState.moniMessages = data.messages || [];
+  appState.moniDrafts = data.action_drafts || [];
+  renderOwnerPhone();
+}
+
+function safeMoniTargetTab(tab) {
+  const mapped = tab === "overview" ? "home" : String(tab || "home");
+  return ["home", "cfo", "copilot", "safety", "tax"].includes(mapped) ? mapped : "home";
+}
+
+function sendMoniSuggestedPrompt(idx) {
+  const prompt = (appState.moniSuggestedPrompts || [])[idx];
+  if (prompt) sendMoniChat(prompt);
+}
+
+function startNewMoniConversation() {
+  appState.moniConversationId = null;
+  appState.moniMessages = [];
+  appState.moniDrafts = [];
+  appState.moniInput = "";
+  appState.moniModeNote = "";
+  appState.moniSuggestedPrompts = [];
+  renderOwnerPhone();
+}
+
+function toggleMoniMsgSources(msgKey) {
+  appState.moniShowSources[msgKey] = !appState.moniShowSources[msgKey];
+  renderOwnerPhone();
+}
+
+async function askMoniWithContext(prompt, contextObj = {}) {
+  appState.moniSubTab = "chat";
+  appState.ownerTab = "copilot";
+  renderOwnerPhone();
+  await sendMoniChat(prompt, contextObj);
+}
+
+async function sendMoniChat(customMsg = null, contextObj = null) {
+  const el = document.getElementById("moniChatInput");
+  const msg = (customMsg ?? (el ? el.value : appState.moniInput) ?? "").trim();
+  if (!msg) return showToast("Vui lòng nhập nội dung cần hỏi Moni.");
+  const prevInput = customMsg === null ? msg : appState.moniInput;
+  const tmpId = `tmp_${Date.now()}`;
+  appState.moniInput = "";
+  appState.moniLoading = true;
+  appState.moniMessages = [
+    ...(appState.moniMessages || []),
+    { id: tmpId, role: "user", content: msg, sources: [], tool_trace: [] },
+  ];
+  renderOwnerPhone();
+
+  const { ok, data } = await apiRequest("/api/v1/moni/chat", {
+    method: "POST",
+    body: JSON.stringify({
+      conversation_id: appState.moniConversationId,
+      message: msg,
+      context: contextObj || { current_tab: appState.ownerTab || "copilot" },
+    }),
+  });
+  appState.moniLoading = false;
+  if (!ok) {
+    appState.moniMessages = (appState.moniMessages || []).filter((m) => m.id !== tmpId);
+    appState.moniInput = prevInput;
+    renderOwnerPhone();
+    return showToast(data?.detail || "Moni chưa phản hồi được lúc này.");
+  }
+  appState.moniConversationId = data.conversation_id;
+  appState.moniModeNote = data.model_status || "";
+  await Promise.all([openMoniConversation(data.conversation_id), loadMoniConversations()]);
+  const feed = document.getElementById("moniChatFeed");
+  if (feed) feed.scrollTop = feed.scrollHeight;
+}
+
+async function decideMoniActionDraft(actionId, decision) {
+  const idemKey = `moni_ui_${actionId}_${decision}`;
+  const { ok, data } = await apiRequest(`/api/v1/moni/actions/${encodeURIComponent(actionId)}/decision`, {
+    method: "POST",
+    headers: { "Idempotency-Key": idemKey },
+    body: JSON.stringify({ decision }),
+  });
+  if (!ok) return showToast(data?.detail || "Không thể xử lý đề xuất này.");
+  if (data.dashboard) appState.cfo = data.dashboard;
+  await Promise.all([
+    loadCfoDashboard(),
+    loadSafetyOverview(),
+    loadTaxSummary(),
+    appState.moniConversationId ? openMoniConversation(appState.moniConversationId) : Promise.resolve(),
+  ]);
+  renderOwnerPhone();
+  showToast(data.result?.message || (decision === "confirm" ? "Đã xác nhận thực thi đề xuất!" : "Đã hủy đề xuất."));
 }
 
 async function askCopilotPlanner(customQuestion = null) {

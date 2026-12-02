@@ -73,7 +73,7 @@ const MoniIcons = (() => {
     "🚨": "alert", "📚": "book", "💧": "drop", "🗂️": "folder", "🗂": "folder", "⬇": "download", "⬇️": "download",
     "🔎": "search", "🔍": "search", "📎": "clip", "📊": "chart", "📝": "note", "💡": "bulb", "🛟": "lifebuoy",
     "⚖️": "scale", "⚖": "scale", "📐": "ruler", "🧑‍🍳": "user", "🧑": "user", "↻": "refresh", "↺": "refresh", "🏠": "home",
-    "🔊": "speaker", "🤝": "handshake", "🙋": "user", "🛍️": "bag", "🛍": "bag", "💰": "wallet", "🔔": "bell",
+    "🔊": "speaker", "🤝": "handshake", "🙋": "user", "🛍️": "bag", "🛍": "bag", "💰": "wallet", "🔔": "bell", "💬": "chat",
     "↪": "chevron", "▾": null, "▴": null,
   };
   const KEYS = Object.keys(EMOJI).filter((k) => EMOJI[k]).sort((a, b) => b.length - a.length);
