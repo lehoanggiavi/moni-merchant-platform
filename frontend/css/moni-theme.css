@@ -12,11 +12,21 @@
   --ink: #1c1c24;
   --muted: #727280;
   --line: #ececf1;
-  --emerald: #0a8a5f;
-  --amber: #c26a00;
-  --crimson: #d4183d;
-  --blue: #2563eb;
-  --radius-card: 16px;
+  /* Một màu nhấn (magenta). "An toàn / hợp lệ" dùng magenta đậm, không dùng xanh lá để khỏi tranh màu.
+     Cam, đỏ chỉ dùng cho cảnh báo / lỗi, và chỉ ở mảng nhỏ. */
+  --emerald: #8c1a60;
+  --ok-bg: #f5f3f6;
+  --ok-line: #e6dde4;
+  --ok-ink: #3a2335;
+  --amber: #b45f06;
+  --crimson: #c8243f;
+  --blue: #3f4a63;
+  /* Thang bo góc: nhỏ và cố định để trông vuông vức */
+  --r-xs: 6px;   /* nhãn, chip */
+  --r-sm: 8px;   /* nút, ô nhập, tab */
+  --r-md: 10px;  /* ô icon tiện ích, khung con */
+  --r-lg: 12px;  /* thẻ, thông báo */
+  --radius-card: var(--r-lg);
   --shadow-card: 0 1px 2px rgba(20, 20, 40, 0.04), 0 2px 10px rgba(20, 20, 40, 0.04);
 }
 
@@ -33,14 +43,14 @@ html, body {
 .ic-wrap + * , .ic-wrap { margin-right: 0.18em; }
 
 /* ---------- Khung điện thoại ---------- */
-.phone-frame { background: var(--canvas); border-radius: 32px; box-shadow: 0 24px 60px rgba(30, 10, 40, 0.18); }
+.phone-frame { background: var(--canvas); border-radius: 28px; box-shadow: 0 24px 60px rgba(30, 10, 40, 0.18); }
 .phone-body { padding: 0 12px 16px; }
 
 /* ---------- Header cong ---------- */
 .momo-curved-head {
   background: linear-gradient(160deg, #c40d77 0%, var(--momo-magenta) 55%, #8c0055 100%);
   padding: 16px 16px 52px;
-  border-radius: 0 0 28px 28px;
+  border-radius: 0 0 18px 18px;
   position: relative;
 }
 .momo-curved-head::after { /* vệt sáng nhẹ, không hoạ tiết sọc */
@@ -48,9 +58,9 @@ html, body {
   background: radial-gradient(120% 80% at 100% 0%, rgba(255, 255, 255, 0.16), transparent 60%);
 }
 .momo-curved-head > * { position: relative; z-index: 1; }
-.momo-curved-head.staff-theme { background: linear-gradient(160deg, #0e9f6e 0%, #08704e 100%); }
+.momo-curved-head.staff-theme { background: linear-gradient(160deg, #6d1650 0%, #4a0d36 100%); } /* nhân viên: tím mận cùng họ màu */
 .head-logout {
-  border: 0; background: rgba(255, 255, 255, 0.18); color: #fff; border-radius: 999px;
+  border: 0; background: rgba(255, 255, 255, 0.18); color: #fff; border-radius: var(--r-sm);
   padding: 6px 10px; font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;
   backdrop-filter: blur(4px);
 }
@@ -83,46 +93,48 @@ html, body {
 
 /* ---------- Nút ---------- */
 .btn-momo {
-  border-radius: 999px; min-height: 46px; font-weight: 700; letter-spacing: 0.01em;
+  border-radius: var(--r-sm); min-height: 46px; font-weight: 700; letter-spacing: 0.01em;
   background: var(--momo-magenta); box-shadow: 0 4px 12px rgba(165, 0, 100, 0.22);
 }
 .btn-momo:hover { background: #8f0057; }
-.btn-sm-momo { border-radius: 999px; background: var(--momo-magenta); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.btn-sm-momo { border-radius: var(--r-sm); background: var(--momo-magenta); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
 .btn-outline-sm {
-  border-radius: 999px; border: 1px solid var(--momo-border); color: var(--momo-magenta); background: #fff;
+  border-radius: var(--r-sm); border: 1px solid var(--momo-border); color: var(--momo-magenta); background: #fff;
   font-weight: 600; display: inline-flex; align-items: center; gap: 4px;
 }
-.btn-emerald { border-radius: 999px; background: var(--emerald); font-weight: 700; }
-.qchip { border-radius: 999px; border: 1px solid var(--momo-border); background: #fff; font-weight: 600;
+.btn-emerald { border-radius: var(--r-sm); background: var(--momo-magenta); font-weight: 700; box-shadow: none; }
+.qchip { border-radius: var(--r-xs); border: 1px solid var(--momo-border); background: #fff; font-weight: 600;
          display: inline-flex; align-items: center; gap: 4px; }
 .qchip .ic { color: var(--momo-magenta); }
 .qchip.active .ic { color: #fff; }
 
 /* ---------- Tab phân đoạn ---------- */
-.seg-tabs { background: #f1f1f5; border-radius: 999px; padding: 3px; }
-.seg-btn { border-radius: 999px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.seg-tabs { background: #f1f1f5; border-radius: var(--r-sm); padding: 3px; }
+.seg-btn { border-radius: 6px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .seg-btn.active { color: var(--momo-magenta); box-shadow: 0 1px 4px rgba(20, 20, 40, 0.08); }
 
 /* ---------- Ô nhập ---------- */
-.input { border-radius: 12px; border: 1px solid #e3e3ea; background: #fafafc; font-family: inherit; }
+.input { border-radius: var(--r-sm); border: 1px solid #e3e3ea; background: #fafafc; font-family: inherit; }
 .input:focus { outline: none; border-color: var(--momo-magenta); background: #fff; box-shadow: 0 0 0 3px rgba(165, 0, 100, 0.12); }
 .field label { color: #4a4a57; }
 
 /* ---------- Nhãn, khung thông báo ---------- */
-.badge { border-radius: 999px; font-weight: 600; display: inline-flex; align-items: center; gap: 3px; }
-.callout { border-radius: 12px; border: 0; }
-.callout-ok { background: #e9f8f1; color: #075c40; }
-.callout-warn { background: #fff5e6; color: #8a4b00; }
-.callout-danger { background: #fdecef; color: #9b1230; }
-.callout-blue { background: #eef3ff; color: #1d3f9c; }
-.alert-clean { border-radius: 12px; border: 0; }
-.formula-box { border-radius: 12px; background: #f8f8fb; border: 0; }
+.badge { border-radius: var(--r-xs); font-weight: 600; display: inline-flex; align-items: center; gap: 3px; }
+.callout { border-radius: var(--r-sm); border: 0; border-left: 3px solid transparent; }
+.callout-ok { background: var(--ok-bg); color: var(--ok-ink); border-left-color: var(--momo-magenta); }
+.callout-warn { background: #fdf6ec; color: #7a4204; border-left-color: var(--amber); }
+.callout-danger { background: #fcf0f2; color: #8d1830; border-left-color: var(--crimson); }
+.callout-blue { background: #f4f5f8; color: #2f3850; border-left-color: #8b93a8; }
+.alert-clean { border-radius: var(--r-sm); border: 0; border-left: 3px solid transparent; }
+.alert-clean.warn { background: #fdf6ec; color: #7a4204; border-left-color: var(--amber); }
+.alert-clean.danger { background: #fcf0f2; color: #8d1830; border-left-color: var(--crimson); }
+.formula-box { border-radius: var(--r-sm); background: #f8f8fb; border: 0; }
 
 /* ---------- Lưới tiện ích ---------- */
 .momo-grid-4 { gap: 6px; }
 .tile-btn { gap: 6px; }
 .tile-icon {
-  width: 48px; height: 48px; border-radius: 14px; border: 0;
+  width: 48px; height: 48px; border-radius: var(--r-md); border: 0;
   background: var(--momo-blush); color: var(--momo-magenta); font-size: 22px;
 }
 .tile-icon .ic { width: 24px; height: 24px; stroke-width: 1.8; }
@@ -131,7 +143,7 @@ html, body {
 
 /* Ô "Hỏi Moni" */
 .moni-pill { border-radius: var(--radius-card); border: 0; box-shadow: var(--shadow-card); background: #fff; }
-.moni-avatar { border-radius: 12px; background: linear-gradient(150deg, #c40d77, var(--momo-magenta)); color: #fff; }
+.moni-avatar { border-radius: var(--r-md); background: linear-gradient(150deg, #c40d77, var(--momo-magenta)); color: #fff; }
 
 /* ---------- Thanh điều hướng dưới ---------- */
 .momo-bottom-nav {
@@ -153,13 +165,24 @@ html, body {
 .auth-head h1 { font-size: 22px; font-weight: 800; }
 .moni-mark-pill {
   display: inline-flex; align-items: center; gap: 6px; background: #fff; color: var(--momo-magenta);
-  border-radius: 10px; padding: 4px 9px; font-weight: 800; font-size: 13px;
+  border-radius: var(--r-xs); padding: 4px 9px; font-weight: 800; font-size: 13px;
 }
 .quick-switch-card { border-radius: var(--radius-card); background: #fff; border: 0; box-shadow: var(--shadow-card); }
 .quick-label { display: flex; align-items: center; gap: 5px; color: var(--momo-magenta); }
 
 /* ---------- Bảng đáy (bottom sheet) ---------- */
-.bottom-sheet { border-radius: 24px 24px 0 0; }
+.bottom-sheet { border-radius: 16px 16px 0 0; }
 
 /* ---------- Thu gọn chuyển động khi người dùng tắt hiệu ứng ---------- */
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Trạng thái "an toàn/hợp lệ" và số dương: trung tính + magenta, không xanh lá ---------- */
+.badge-ok { background: #f3f1f4; color: #5a3a52; }
+.badge-pink { background: var(--momo-blush); color: var(--momo-magenta); }
+.badge-warn { background: #fdf3e4; color: var(--amber); }
+.badge-danger { background: #fcecef; color: var(--crimson); }
+.card { border-radius: var(--radius-card); }
+.head-avatar { border-radius: var(--r-md); }
+.tile-icon { background: #faf3f7; }
+.alert-clean.ok { background: var(--ok-bg); color: var(--ok-ink); border-left-color: var(--momo-magenta); }
+.shap-bar-fill.safe { background: #b9a3b3; }  /* yếu tố làm giảm rủi ro: xám mận, không xanh lá */

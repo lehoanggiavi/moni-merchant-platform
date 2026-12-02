@@ -343,13 +343,13 @@ function renderForecastSvg(days) {
     <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block">
       <defs>
         <linearGradient id="cfGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#059669" stop-opacity="0.26"/>
-          <stop offset="100%" stop-color="#059669" stop-opacity="0.02"/>
+          <stop offset="0%" stop-color="var(--emerald)" stop-opacity="0.26"/>
+          <stop offset="100%" stop-color="var(--emerald)" stop-opacity="0.02"/>
         </linearGradient>
       </defs>
       <line x1="${padX}" y1="${zeroY.toFixed(1)}" x2="${w - padX}" y2="${zeroY.toFixed(1)}" stroke="#dc2626" stroke-dasharray="4 3" stroke-width="1"/>
       <path d="${areaD}" fill="url(#cfGrad)" />
-      <path d="${pathD}" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="${pathD}" fill="none" stroke="var(--emerald)" stroke-width="2.4" stroke-linecap="round"/>
       <text x="${padX}" y="${h - 2}" font-size="9" fill="#6b7280">${esc(days[0].label)}</text>
       <text x="${w / 2 - 12}" y="${h - 2}" font-size="9" fill="#6b7280">${esc(days[6]?.label || "")}</text>
       <text x="${w - padX - 24}" y="${h - 2}" font-size="9" fill="#6b7280">${esc(days[days.length - 1].label)}</text>
@@ -648,7 +648,7 @@ function renderPayablesAndDebtsSection(cfo) {
             <div>
               <strong style="font-size:13px">${esc(p.supplier_name)}</strong>${depositTag}${holdTag}${reviewTag}${disputeTag}
               <div class="muted-sm" style="margin:2px 0">${grpMeta ? grpMeta.icon + " " + esc(grpMeta.label) : esc(p.expense_group)}${codeText}${periodText} · Hạn ${esc(p.due_date.split("-").reverse().join("/"))}</div>
-              ${isPartial ? `<div class="muted-sm" style="margin:2px 0;color:#047857">Đã trả ${fmtShort(p.paid_amount)} / ${fmtShort(p.amount)} · Còn lại ${fmtShort(remAmt)}</div>` : ""}
+              ${isPartial ? `<div class="muted-sm" style="margin:2px 0;color:var(--emerald)">Đã trả ${fmtShort(p.paid_amount)} / ${fmtShort(p.amount)} · Còn lại ${fmtShort(remAmt)}</div>` : ""}
             </div>
             <span class="badge ${isPaid ? "badge-ok" : isHold || p.days_left <= 3 ? "badge-danger" : "badge-warn"}">
               ${isPaid ? "Đã trả" : isHold ? "Đang xác minh" : `Còn ${p.days_left} ngày`}
@@ -1329,7 +1329,7 @@ function renderSafetyTab(cfo) {
   const liveFacts = ov?.context_facts || [];
   const mResHtml = mRes
     ? `
-      <div class="card" style="border-color:${mRes.decision === "HOLD" ? "#fecaca" : mRes.decision === "CAUTION" ? "#fde68a" : "#a7f3d0"}">
+      <div class="card" style="border-color:${mRes.decision === "HOLD" ? "#fecaca" : mRes.decision === "CAUTION" ? "#fde68a" : "var(--ok-line)"}">
         <div class="alert-clean ${mRes.decision === "HOLD" ? "danger" : mRes.decision === "CAUTION" ? "warn" : "ok"}" style="margin-bottom:8px">
           <div class="alert-clean-title">${esc(mRes.title)}</div>
           ${(mRes.reasons || []).map((r) => `<div>• ${esc(r)}</div>`).join("")}
@@ -1423,7 +1423,7 @@ function renderCashflowRagSection(cfo) {
       const aft = sim.after || {};
       const solved = Boolean(sim.solves_deficit);
       planHtml = `
-        <div class="formula-box" style="margin-top:10px;border-color:${solved ? "#a7f3d0" : "#fde68a"}">
+        <div class="formula-box" style="margin-top:10px;border-color:${solved ? "var(--ok-line)" : "#fde68a"}">
           <div class="row-between" style="margin-bottom:4px">
             <strong style="font-size:12px">${esc(vp.title)}</strong>
             <span class="badge ${solved ? "badge-ok" : "badge-warn"}">${solved ? "✅ Hết âm quỹ" : "⚠️ Kiểm chứng mô phỏng"}</span>
@@ -1929,7 +1929,7 @@ function renderCopilotTab(cfo) {
             .join("");
 
           return `
-            <div class="card" style="border-color:${solved ? "#a7f3d0" : "#fde68a"}">
+            <div class="card" style="border-color:${solved ? "var(--ok-line)" : "#fde68a"}">
               <div class="row-between" style="margin-bottom:4px">
                 <h3 class="card-h">${esc(opt.title)}</h3>
                 <span class="badge ${solved ? "badge-ok" : "badge-warn"}">
@@ -3661,14 +3661,14 @@ function renderStaffPhone() {
       </div>
     </div>
     <div class="phone-body">
-      <div class="card" style="border-color:${locked ? "#fecaca" : "#a7f3d0"};background:${locked ? "#fef2f2" : "#ecfdf5"}">
+      <div class="card" style="border-color:${locked ? "#fecaca" : "var(--ok-line)"};background:${locked ? "#fef2f2" : "var(--ok-bg)"}">
         <div class="row-between">
-          <strong style="font-size:12.5px;color:${locked ? "#991b1b" : "#065f46"}">
+          <strong style="font-size:12.5px;color:${locked ? "#991b1b" : "var(--ok-ink)"}">
             ${locked ? "Chủ quán đang khóa hoàn tiền tại quầy" : "Quầy thu ngân đang hoạt động"}
           </strong>
           <span class="badge ${locked ? "badge-danger" : "badge-ok"}">${sum.orders_count} đơn ca</span>
         </div>
-        <div class="muted-sm" style="margin-bottom:0;color:${locked ? "#7f1d1d" : "#047857"}">
+        <div class="muted-sm" style="margin-bottom:0;color:${locked ? "#7f1d1d" : "var(--emerald)"}">
           Thu QR: <strong>${fmtShort(sum.qr_total)}</strong> · Tiền mặt: <strong>${fmtShort(sum.cash_total)}</strong> · Đã hoàn: <strong>${fmtShort(sum.refund_total)}</strong>
         </div>
       </div>
