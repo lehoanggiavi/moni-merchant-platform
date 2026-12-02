@@ -220,6 +220,33 @@ class TaxRevenueRulesTests(unittest.TestCase):
         self.assertNotIn(",=HYPERLINK", r.text)
         self.assertEqual(self.client.get("/api/v1/tax/cashflow.csv", headers=self.token("staff@moc.vn")).status_code, 403)
 
+    def test_09_moni_assistant_answers_tax_from_tax_book(self):
+        from backend.services.tax_service import is_tax_question
+
+        self.assertTrue(is_tax_question("Bao giờ tôi chạm ngưỡng 1 tỷ?"))
+        self.assertTrue(is_tax_question("quy nay nop thue bao nhieu"))
+        self.assertFalse(is_tax_question("Tuần tới trả lương thì còn đủ tiền nhập hàng không?"))
+        h = self.token("owner@moc.vn")
+        s = self.summary(h)
+        r = self.client.post("/api/v1/copilot/ask", headers=h, json={"question": "Năm nay quán có phải đóng thuế không?"})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["engine_mode"], "tax_book")  # tính bằng code, không để LLM tự tính thuế
+        self.assertEqual(body["tax"]["annualized_revenue_est"], s["annualized_revenue_est"])
+        self.assertIn(f"{s['annualized_revenue_est']:,.0f}đ".replace(",", "."), body["direct_answer"])
+        self.assertIn("ƯỚC TÍNH", body["direct_answer"])
+        # RAG dòng tiền có mảnh Sổ Thuế của chính quán
+        from backend.services.cashflow_rag_service import build_cashflow_corpus
+        import backend.core.database as db_mod
+        from backend.models.entities import Merchant
+
+        db = db_mod.SessionLocal()
+        try:
+            chunks, _ = build_cashflow_corpus(db, db.query(Merchant).filter(Merchant.id == "cafe_moc").first())
+            self.assertTrue(any(c.chunk_id == "merchant_tax_2026" for c in chunks))
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

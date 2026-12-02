@@ -1585,6 +1585,7 @@ function renderThresholdUsage(tx, color) {
       </div>
       <div class="row-between muted-sm" style="margin:3px 0 0;font-size:11px"><span>■ đã dùng · <span style="opacity:.5">■</span> dự kiến cuối năm ${u.projected_pct}%</span><span>${fmtShort(tx.threshold)}</span></div>
       <div style="font-size:12.5px;margin-top:6px">${line}</div>
+      ${(tx.projection?.missing_months || []).length ? `<div class="muted-sm" style="margin-top:4px">"Đã dùng" chưa gồm tháng ${tx.projection.missing_months[0]}–${tx.projection.missing_months.at(-1)} (trước khi dùng Moni). Khai các tháng này ở thẻ bên dưới để thanh ngưỡng đúng với thực tế.</div>` : ""}
     </div>`;
 }
 
@@ -1803,7 +1804,7 @@ function renderCopilotTab(cfo) {
         <div class="row-between" style="margin-bottom:6px">
           <h3 class="card-h">💡 Phân tích từ Moni CFO</h3>
           <span class="badge ${res.engine_mode === "qwen_structured" || res.engine_mode === "gemini_structured" ? "badge-ok" : "badge-pink"}">
-            ${res.engine_mode === "gemini_structured" ? "✨ Gemini Structured" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
+            ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" ? "✨ Gemini Structured" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
           </span>
         </div>
         <div class="callout callout-blue" style="margin-bottom:6px">
@@ -1866,6 +1867,7 @@ function renderCopilotTab(cfo) {
       ${alertStrip}
       <div class="muted-sm">${esc(statusNote || "Hỏi theo tình huống kinh doanh thật — hệ thống tự lập phương án và chạy mô phỏng lại để kiểm chứng.")}</div>
       <div class="quick-chips" style="margin:8px 0 10px">
+        <button class="qchip" type="button" onclick="askCopilotPlanner('Năm nay quán có phải đóng thuế không, bao giờ chạm ngưỡng 1 tỷ?')">🧾 Thuế năm nay?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Tuần tới trả lương thì còn đủ tiền nhập hàng không?')">💼 Lương &amp; nhập hàng?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Lập phương án xử lý thiếu hụt dòng tiền 14 ngày tới và xếp thứ tự ưu tiên')">🛟 Gỡ thiếu hụt 14 ngày</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Nên thu nợ khách hay thương lượng giãn hóa đơn nào trước?')">⚖️ So sánh phương án</button>

@@ -389,6 +389,22 @@ def _build_dynamic_merchant_chunks(db: Session, merchant: Merchant, dash: Dict[s
             )
         )
 
+    # Sổ Thuế của chính quán: cùng con số với tab Thuế 2026
+    try:
+        from backend.services.tax_service import tax_brief
+
+        chunks.append(
+            CashflowChunk(
+                chunk_id="merchant_tax_2026",
+                source_type="tax",
+                title="Sổ Thuế 2026 của quán: ngưỡng 1 tỷ, ước tính cả năm, thuế ước tính quý",
+                text=mask_pii(tax_brief(db, merchant)["text"]),
+                keywords=("thue", "nguong", "1 ty", "ke khai", "to khai", "gtgt", "tncn", "doanh thu nam", "uoc tinh"),
+            )
+        )
+    except Exception:  # Sổ Thuế lỗi thì RAG vẫn chạy với phần còn lại
+        pass
+
     return chunks
 
 

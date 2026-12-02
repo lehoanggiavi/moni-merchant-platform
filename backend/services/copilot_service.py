@@ -418,6 +418,33 @@ def ask_cfo_planner(
 ) -> Dict[str, Any]:
     snapshot, dash = _build_financial_snapshot(db, merchant)
 
+    # Câu hỏi về thuế / ngưỡng 1 tỷ: trả lời bằng đúng con số của Sổ Thuế (không để LLM tự tính thuế).
+    from backend.services.tax_service import is_tax_question, tax_brief
+
+    if is_tax_question(payload.question):
+        brief = tax_brief(db, merchant)
+        write_audit_log(db, user.email, user.role, "COPILOT_TAX_BRIEF", "/api/v1/copilot/ask", 200, merchant.id,
+                        mask_pii(payload.question)[:200])
+        return {
+            "ok": True,
+            "engine_mode": "tax_book",
+            "llm_status_note": "Trả lời từ Sổ Thuế 2026 (tính bằng code, không qua LLM).",
+            "question": payload.question,
+            "direct_answer": brief["text"],
+            "diagnosis": "Nguồn: tab Thuế 2026, bóc tách doanh thu từ sổ quỹ của quán.",
+            "snapshot_summary": {
+                "spendable_wallet": snapshot["spendable_wallet"],
+                "ttt_balance": snapshot["ttt_balance"],
+                "min_projected_wallet": snapshot["forecast_14d"]["min_projected_wallet"],
+                "negative_days": snapshot["forecast_14d"]["negative_days"],
+                "deficit_amount": snapshot["forecast_14d"]["deficit_amount"],
+                "vay_nhanh_limit": snapshot["vay_nhanh"]["unlocked_limit"],
+            },
+            "tax": {k: brief["summary"][k] for k in ("annualized_revenue_est", "threshold_usage", "est_quarter_total_tax",
+                                                      "current_period", "estimate_verified")},
+            "options": [],
+        }
+
     llm_parsed, llm_engine_mode, status_note = _call_llm_structured(snapshot, payload.question)
     if llm_parsed is not None:
         engine_mode = llm_engine_mode

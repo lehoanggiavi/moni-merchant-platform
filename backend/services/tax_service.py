@@ -477,6 +477,51 @@ def cashflow_csv(db: Session, merchant: Merchant, year: Optional[int] = None) ->
     return "﻿" + buf.getvalue()
 
 
+TAX_INTENT_WORDS = ("thue", "nguong", "1 ty", "mot ty", "ke khai", "to khai", "01/cnkd", "gtgt", "tncn", "etax")
+
+
+def is_tax_question(question: str) -> bool:
+    import unicodedata
+
+    q = unicodedata.normalize("NFD", (question or "").lower())
+    q = "".join(c for c in q if unicodedata.category(c) != "Mn").replace("đ", "d")
+    return any(w in q for w in TAX_INTENT_WORDS)
+
+
+def tax_brief(db: Session, merchant: Merchant) -> Dict[str, Any]:
+    """Tóm tắt Sổ Thuế để trợ lý Moni và RAG trả lời bằng đúng con số của Sổ Thuế (không để LLM tự tính)."""
+    s = get_tax_summary(db, merchant)
+    u = s["threshold_usage"]
+    d = lambda iso: "/".join(reversed(iso.split("-"))) if iso else ""  # noqa: E731
+    vnd = lambda v: f"{float(v):,.0f}đ".replace(",", ".")  # noqa: E731
+    lines = [f"Sổ Thuế {s['year']} của {s['merchant_name']} ({s['industry_label']}), số liệu đến {d(s['today'])}."]
+    if s["regime_code"] == "no_data":
+        lines.append("Quán chưa có giao dịch trong Moni nên chưa ước tính được; có thể tự khai doanh thu các tháng trước ở tab Thuế 2026.")
+    else:
+        own = f" (trong đó tự khai {vnd(s['self_declared_revenue'])})" if s["self_declared_revenue"] else ""
+        lines.append(f"Doanh thu tính thuế từ đầu năm: {vnd(s['revenue_ytd'])}{own}, đã dùng {u['used_pct']}% ngưỡng {vnd(s['threshold'])}.")
+        miss = s["projection"].get("missing_months") or []
+        if miss:
+            lines.append(f"Chưa gồm tháng {miss[0]}–{miss[-1]} (trước khi dùng Moni, chưa tự khai), nên 'đã dùng' đang thấp hơn thực tế.")
+        lines.append(f"Ước tính cả năm: {vnd(s['annualized_revenue_est'])} ({s['threshold_pct']}% ngưỡng).")
+        if u["status"] == "passed":
+            lines.append(f"Đã vượt ngưỡng từ {d(u['passed_on'])}.")
+        elif u["status"] == "will_pass":
+            lines.append(f"Với nhịp {vnd(u['daily_rate'])}/ngày, dự kiến chạm ngưỡng khoảng {d(u['eta_date'])} (còn {u['days_left']} ngày).")
+        else:
+            lines.append(f"Còn {vnd(u['remaining'])} nữa mới chạm ngưỡng; năm nay dự kiến chưa vượt (ngưỡng làm mới {d(u['resets_on'])}).")
+        if s["est_quarter_total_tax"]:
+            lines.append(f"Thuế ước tính quý {s['current_period']}: GTGT {vnd(s['est_quarter_vat'])} + TNCN {vnd(s['est_quarter_pit'])} "
+                         f"= {vnd(s['est_quarter_total_tax'])} (tỷ lệ {s['vat_rate'] * 100:g}% + {s['pit_rate'] * 100:g}% theo ngành).")
+        else:
+            lines.append("Thuế ước tính hiện là 0đ vì doanh thu ước tính dưới ngưỡng miễn thuế.")
+    lines.append(f"Hạn kê khai kỳ {s['current_period']} theo cấu hình: {d(s['filing_deadline'])}. "
+                 "Nháp tờ khai 01/CNKD lập ở tab Thuế 2026; Moni không nộp thay, chủ quán tự kê khai trên eTax.")
+    if not s["estimate_verified"]:
+        lines.append("Lưu ý: số thuế là ƯỚC TÍNH theo cấu hình, chưa đối chiếu văn bản gốc.")
+    return {"text": " ".join(lines), "summary": s}
+
+
 def annual_revenue_estimate(db: Session, merchant: Merchant) -> Dict[str, Any]:
     """Một nguồn số duy nhất cho module khác (khiên tin nhắn đọc cùng con số với Sổ Thuế)."""
     s = get_tax_summary(db, merchant)
