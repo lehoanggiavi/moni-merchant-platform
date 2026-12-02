@@ -463,7 +463,8 @@ class TenBusinessScenariosTestCase(unittest.TestCase):
                 user=staff,
                 db=db,
             )
-            self.assertIn(r2["risk_event"]["decision"], ("CAUTION", "HOLD"))
+            self.assertTrue(r2["blocked"])
+            self.assertEqual(r2["risk_event"]["decision"], "HOLD")
             self.assertEqual(r2["scenario_code"], "scenario_9_suspicious_sequence")
             self.assertGreaterEqual(len(r2["treeshap"]), 1)
             self.assertIsNotNone(r1)
@@ -642,6 +643,309 @@ class TenBusinessScenariosTestCase(unittest.TestCase):
             self.assertEqual(len(still_pending), 0)
         finally:
             db.close()
+
+    def test_13_api_blocks_paying_on_hold_invoice_and_explicit_release(self) -> None:
+        from fastapi import HTTPException
+        from backend.api.v1.b2b_shield import act_on_vendor_risk, check_vendor_payment, read_shield_overview
+        from backend.api.v1.cfo import pay_invoice, read_cfo_dashboard
+        from backend.schemas.cfo import PayInvoiceRequest
+        from backend.schemas.safety import VendorCheckRequest, VendorRiskActionRequest
+
+        db = self.db_mod.SessionLocal()
+        try:
+            owner = self._get_user(db, "owner@moc.vn")
+            dash0 = read_cfo_dashboard(user=owner, db=db)
+            inv = next(i for i in dash0["payables"] if i["invoice_code"] == "NL-2611")
+            w0 = dash0["balances"]["wallet_balance"]
+
+            chk = check_vendor_payment(
+                payload=VendorCheckRequest(
+                    invoice_id=inv["id"],
+                    supplier_name=inv["supplier_name"],
+                    invoice_code=inv["invoice_code"],
+                    account_number="998811223344",
+                    account_holder="NGUYEN VAN BAO",
+                    bank_name="MB Bank",
+                    amount=inv["amount"],
+                    request_message="Chuyển gấp sang STK mới",
+                ),
+                user=owner,
+                db=db,
+            )
+            self.assertEqual(chk["decision"], "HOLD")
+
+            # Overview must preserve the suspected account for reopening
+            ov = read_shield_overview(user=owner, db=db)
+            held_inv = next(i for i in ov["pending_invoices"] if i["id"] == inv["id"])
+            self.assertEqual(held_inv["status"], "on_hold_verification")
+            self.assertEqual(held_inv["held_event"]["context"]["account_number"], "998811223344")
+            self.assertEqual(held_inv["held_event"]["context"]["account_holder"], "NGUYEN VAN BAO")
+
+            # Direct API pay_invoice MUST reject on_hold_verification with 409 Conflict
+            with self.assertRaises(HTTPException) as ctx:
+                pay_invoice(
+                    invoice_id=inv["id"],
+                    payload=PayInvoiceRequest(pay_amount=inv["amount"], payment_channel="bank_transfer"),
+                    x_idempotency_key="blocked-hold-pay",
+                    user=owner,
+                    db=db,
+                )
+            self.assertEqual(ctx.exception.status_code, 409)
+            self.assertEqual(read_cfo_dashboard(user=owner, db=db)["balances"]["wallet_balance"], w0)
+
+            # Explicit release_hold_to_original returns invoice to pending without moving money
+            rel = act_on_vendor_risk(
+                payload=VendorRiskActionRequest(risk_event_id=chk["id"], action="release_hold_to_original"),
+                user=owner,
+                db=db,
+            )
+            self.assertTrue(rel["ok"])
+            self.assertEqual(rel["dashboard"]["balances"]["wallet_balance"], w0)
+            rel_inv = next(i for i in rel["dashboard"]["payables"] if i["id"] == inv["id"])
+            self.assertEqual(rel_inv["status"], "pending")
+
+            # Now paying to the original verified account succeeds
+            paid = pay_invoice(
+                invoice_id=inv["id"],
+                payload=PayInvoiceRequest(pay_amount=inv["amount"], payment_channel="bank_transfer"),
+                x_idempotency_key="released-pay-ok",
+                user=owner,
+                db=db,
+            )
+            self.assertTrue(paid["ok"])
+            self.assertEqual(paid["dashboard"]["balances"]["wallet_balance"], w0 - inv["amount"])
+        finally:
+            db.close()
+
+    def test_14_over_invoiced_dispute_remains_open_in_cfo_and_safety_until_resolved(self) -> None:
+        from backend.api.v1.b2b_shield import act_on_vendor_risk, check_vendor_payment, read_shield_overview
+        from backend.api.v1.cfo import read_cfo_dashboard
+        from backend.schemas.safety import VendorCheckRequest, VendorRiskActionRequest
+
+        db = self.db_mod.SessionLocal()
+        try:
+            owner = self._get_user(db, "owner@moc.vn")
+            dash0 = read_cfo_dashboard(user=owner, db=db)
+            inv = next(i for i in dash0["payables"] if i["invoice_code"] == "NL-2611")
+            w0 = dash0["balances"]["wallet_balance"]
+
+            chk = check_vendor_payment(
+                payload=VendorCheckRequest(
+                    invoice_id=inv["id"],
+                    supplier_name=inv["supplier_name"],
+                    invoice_code=inv["invoice_code"],
+                    account_number=inv["account_number"],
+                    account_holder=inv["account_holder"],
+                    bank_name=inv["bank_name"],
+                    amount=inv["amount"] + 2_500_000,
+                ),
+                user=owner,
+                db=db,
+            )
+            self.assertEqual(chk["decision"], "CAUTION")
+
+            res_paid = act_on_vendor_risk(
+                payload=VendorRiskActionRequest(risk_event_id=chk["id"], action="pay_confirmed_only"),
+                user=owner,
+                db=db,
+            )
+            self.assertTrue(res_paid["ok"])
+            self.assertEqual(res_paid["dashboard"]["balances"]["wallet_balance"], w0 - inv["amount"])
+            self.assertEqual(res_paid["dashboard"]["formula"]["total_disputed_payables"], 2_500_000)
+
+            ov = read_shield_overview(user=owner, db=db)
+            self.assertEqual(ov["impact_kpis"]["disputed_amount_total"], 2_500_000)
+            disp_inv = next((i for i in ov["disputed_invoices"] if i["id"] == inv["id"]), None)
+            self.assertIsNotNone(disp_inv)
+            self.assertEqual(disp_inv["disputed_amount"], 2_500_000)
+            self.assertIsNotNone(disp_inv["dispute_event_id"])
+
+            # Closing dispute explicitly zeroes out disputed_amount and removes from Safety Inbox
+            res_close = act_on_vendor_risk(
+                payload=VendorRiskActionRequest(risk_event_id=disp_inv["dispute_event_id"], action="resolve_dispute_reject"),
+                user=owner,
+                db=db,
+            )
+            self.assertTrue(res_close["ok"])
+            self.assertEqual(res_close["dashboard"]["formula"]["total_disputed_payables"], 0.0)
+            ov_after = read_shield_overview(user=owner, db=db)
+            self.assertEqual(ov_after["impact_kpis"]["disputed_amount_total"], 0.0)
+            self.assertFalse(any(i["id"] == inv["id"] for i in ov_after["disputed_invoices"]))
+        finally:
+            db.close()
+
+    def test_15_scam_apk_reasons_avoid_false_remote_control(self) -> None:
+        from backend.api.v1.b2b_shield import scan_message
+        from backend.schemas.safety import ScamMessageCheckRequest
+
+        db = self.db_mod.SessionLocal()
+        try:
+            owner = self._get_user(db, "owner@moc.vn")
+            res = scan_message(
+                payload=ScamMessageCheckRequest(
+                    sender_info="Zalo: Cán bộ Chi cục Thuế",
+                    message_text="Truy cập thuedientu-2026.vip/etax.apk để cập nhật hoặc chuyển 2500000đ vào STK 999888777666.",
+                    channel="zalo_sms",
+                ),
+                user=owner,
+                db=db,
+            )
+            self.assertEqual(res["decision"], "HOLD")
+            joined = " ".join([res.get("title", ""), res.get("summary", ""), *res.get("reasons", [])]).lower()
+            self.assertNotIn("điều khiển từ xa", joined)
+            self.assertIn(".apk", joined)
+        finally:
+            db.close()
+
+    def test_16_direct_pay_blocks_unverified_vendor_change_and_prevents_memory_poisoning(self) -> None:
+        from fastapi import HTTPException
+        from backend.api.v1.cfo import add_invoice, pay_invoice, read_cfo_dashboard
+        from backend.models.entities import LedgerEntry, SupplierInvoice
+        from backend.schemas.cfo import PayInvoiceRequest, PayableCreateRequest
+
+        db = self.db_mod.SessionLocal()
+        try:
+            owner = self._get_user(db, "owner@moc.vn")
+            w0 = read_cfo_dashboard(user=owner, db=db)["balances"]["wallet_balance"]
+
+            # 1) Direct pay on a known vendor whose destination account was altered without verify_and_pay -> MUST 409!
+            inv_row = (
+                db.query(SupplierInvoice)
+                .filter(SupplierInvoice.merchant_id == "cafe_moc", SupplierInvoice.invoice_code == "NL-2611")
+                .first()
+            )
+            inv_row.account_number = "998811223344"
+            inv_row.account_holder = "NGUYEN VAN BAO"
+            db.commit()
+
+            with self.assertRaises(HTTPException) as ctx:
+                pay_invoice(
+                    invoice_id=inv_row.id,
+                    payload=PayInvoiceRequest(pay_amount=inv_row.amount, payment_channel="momo_wallet"),
+                    x_idempotency_key="direct-tampered-stk",
+                    user=owner,
+                    db=db,
+                )
+            self.assertEqual(ctx.exception.status_code, 409)
+            self.assertEqual(read_cfo_dashboard(user=owner, db=db)["balances"]["wallet_balance"], w0)
+            db.refresh(inv_row)
+            self.assertEqual(inv_row.status, "on_hold_verification")
+
+            # 2) Direct pay on a brand-new unverified vendor MUST NOT mark is_verified_vendor=True in LedgerEntry
+            new_inv = add_invoice(
+                payload=PayableCreateRequest(
+                    supplier_name="NCC Mới Chưa Xác Thực",
+                    amount=1_500_000,
+                    expense_group="nguyen_lieu",
+                    account_number="",
+                ),
+                user=owner,
+                db=db,
+            )
+            paid_new = pay_invoice(
+                invoice_id=new_inv["invoice_id"],
+                payload=PayInvoiceRequest(pay_amount=1_500_000, payment_channel="momo_wallet"),
+                x_idempotency_key="pay-unverified-new",
+                user=owner,
+                db=db,
+            )
+            self.assertTrue(paid_new["ok"])
+            self.assertFalse(paid_new["vendor_verified"])
+            led = db.query(LedgerEntry).filter(LedgerEntry.invoice_id == new_inv["invoice_id"]).first()
+            self.assertIsNotNone(led)
+            self.assertFalse(led.is_verified_vendor)
+        finally:
+            db.close()
+
+    def test_17_tax_2026_summary_cash_5m_warning_and_01_cnkd_filing(self) -> None:
+        from backend.api.v1.cfo import add_invoice, pay_invoice, read_cfo_dashboard
+        from backend.api.v1.tax_2026 import read_tax_summary, save_tax_filing
+        from backend.schemas.cfo import PayInvoiceRequest, PayableCreateRequest
+        from backend.schemas.tax import TaxFilingCreateRequest
+
+        db = self.db_mod.SessionLocal()
+        try:
+            owner = self._get_user(db, "owner@moc.vn")
+            # Pay 7.5M in cash on a new period invoice -> must surface cash_over_5m_warn inside Tax 2026 audit
+            inv_cash = add_invoice(
+                payload=PayableCreateRequest(
+                    supplier_name="Xưởng Bao Bì Mới",
+                    amount=7_500_000,
+                    expense_group="bao_bi",
+                    invoice_code="CASH-75",
+                    billing_period="2026-12",
+                ),
+                user=owner,
+                db=db,
+            )
+            pay_invoice(
+                invoice_id=inv_cash["invoice_id"],
+                payload=PayInvoiceRequest(pay_amount=7_500_000, payment_channel="cash"),
+                x_idempotency_key="tax-cash-75",
+                user=owner,
+                db=db,
+            )
+
+            tax_sum = read_tax_summary(user=owner, db=db)
+            self.assertEqual(tax_sum["threshold"], 1_000_000_000.0)
+            self.assertGreaterEqual(tax_sum["expense_audit"]["cash_over_5m_count"], 1)
+            self.assertTrue(
+                any(ex["tax_doc_status"] == "cash_over_5m_warn" for ex in tax_sum["expense_audit"]["flagged_expenses"])
+            )
+
+            draft = save_tax_filing(
+                payload=TaxFilingCreateRequest(period="Q4/2026", declared_revenue=180_000_000, note="Kiểm tra Q4"),
+                user=owner,
+                db=db,
+            )
+            self.assertTrue(draft["ok"])
+            self.assertEqual(draft["filing"]["form_code"], "01/CNKD")
+            self.assertEqual(draft["filing"]["period"], "Q4/2026")
+            self.assertEqual(len(draft["summary"]["filings"]), 1)
+
+            # Check Service escrow deposit is excluded from taxable inflows
+            spa_owner = self._get_user(db, "spa@anyen.vn")
+            spa_tax = read_tax_summary(user=spa_owner, db=db)
+            spa_dash = read_cfo_dashboard(user=spa_owner, db=db)
+            self.assertEqual(
+                spa_tax["excluded_inflows"]["escrow_deposit_locked"],
+                spa_dash["balances"]["escrow_deposit_balance"],
+            )
+        finally:
+            db.close()
+
+    def test_18_config_production_jwt_guard_and_dynamic_today(self) -> None:
+        from datetime import date
+        from backend.core.config import Settings
+
+        prev_env = os.environ.get("APP_ENV")
+        prev_secret = os.environ.get("JWT_SECRET_KEY")
+        prev_today = os.environ.get("MONI_TODAY")
+        try:
+            os.environ["APP_ENV"] = "production"
+            os.environ.pop("JWT_SECRET_KEY", None)
+            os.environ.pop("MONI_TODAY", None)
+            cfg = Settings()
+            with self.assertRaises(RuntimeError):
+                cfg.validate_runtime_security()
+            self.assertEqual(cfg.today, date.today())
+
+            os.environ["JWT_SECRET_KEY"] = "a-very-strong-production-secret-key-at-least-48-chars"
+            cfg_ok = Settings()
+            cfg_ok.validate_runtime_security()
+        finally:
+            if prev_env is None:
+                os.environ.pop("APP_ENV", None)
+            else:
+                os.environ["APP_ENV"] = prev_env
+            if prev_secret is None:
+                os.environ.pop("JWT_SECRET_KEY", None)
+            else:
+                os.environ["JWT_SECRET_KEY"] = prev_secret
+            if prev_today is None:
+                os.environ.pop("MONI_TODAY", None)
+            else:
+                os.environ["MONI_TODAY"] = prev_today
 
 
 if __name__ == "__main__":

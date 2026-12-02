@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import pickle
 import re
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -25,10 +26,17 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.core.config import ROOT_DIR, get_settings
+from backend.core.idempotency import (
+    lookup_idempotent_response,
+    reserve_idempotent_key,
+    save_idempotent_response,
+)
 from backend.models.entities import (
+    CustomerDeposit,
     LedgerEntry,
     Merchant,
     RedLabelCandidate,
@@ -77,8 +85,84 @@ OFFICIAL_FINANCE_DOMAINS = (
     "vietinbank.vn",
     "mbbank.com.vn",
 )
-REMOTE_CONTROL_KEYWORDS = ("ultraviewer", "teamviewer", "anydesk", "cài app", "tải app", "tệp apk", ".apk")
+REMOTE_CONTROL_KEYWORDS = ("ultraviewer", "teamviewer", "anydesk", "điều khiển từ xa", "chia sẻ màn hình")
 SENSITIVE_ASK_KEYWORDS = ("otp", "mã xác thực", "mật khẩu", "sinh trắc học", "chụp cccd", "nhập pin")
+SENSITIVE_NEGATION_PHRASES = (
+    "không cung cấp",
+    "khong cung cap",
+    "không chia sẻ",
+    "khong chia se",
+    "không tiết lộ",
+    "khong tiet lo",
+    "không đọc",
+    "khong doc",
+    "không gửi",
+    "khong gui",
+    "không nhập",
+    "khong nhap",
+    "tuyệt đối không",
+    "tuyet doi khong",
+    "đừng cung cấp",
+    "dung cung cap",
+    "đừng chia sẻ",
+    "dung chia se",
+    "không bao giờ yêu cầu",
+    "khong bao gio yeu cau",
+    "không yêu cầu cung cấp",
+    "khong yeu cau cung cap",
+    "không bao giờ hỏi",
+    "khong bao gio hoi",
+    "tránh cung cấp",
+    "tranh cung cap",
+)
+
+
+POSITIVE_REQUEST_OVERRIDES = (
+    "hãy ",
+    "vui lòng",
+    "vui long",
+    "cần nhập",
+    "can nhap",
+    "gửi lại",
+    "gui lai",
+    "gửi mã",
+    "gui ma",
+    "nhập ngay",
+    "nhap ngay",
+    "bấm ",
+    "bam ",
+    "truy cập",
+    "truy cap",
+    "đọc cho",
+    "doc cho",
+)
+
+
+def _detect_sensitive_data_request(text_low: str) -> bool:
+    """Return True if any sensitive data keyword appears outside a negation/security-advisory clause."""
+    if not text_low:
+        return False
+    clauses = re.split(r"[.!?\n;]+|\b(?:nhưng|tuy nhiên|nhung)\b", text_low)
+    for clause in clauses:
+        for kw in SENSITIVE_ASK_KEYWORDS:
+            start = 0
+            while True:
+                idx = clause.find(kw, start)
+                if idx == -1:
+                    break
+                prefix = clause[:idx]
+                last_neg_end = -1
+                for neg in SENSITIVE_NEGATION_PHRASES:
+                    pos = prefix.rfind(neg)
+                    if pos != -1:
+                        last_neg_end = max(last_neg_end, pos + len(neg))
+                if last_neg_end == -1:
+                    return True
+                tail_after_neg = prefix[last_neg_end:]
+                if any(req_verb in tail_after_neg for req_verb in POSITIVE_REQUEST_OVERRIDES):
+                    return True
+                start = idx + len(kw)
+    return False
 
 
 def _now_iso() -> str:
@@ -132,16 +216,27 @@ def _infer_billing_period(explicit_period: str, invoice_code: str, msg: str, lin
     return ""
 
 
+def _load_cash_expense_limit() -> float:
+    cfg_path = get_settings().tax_config_path
+    try:
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return float(data.get("cash_expense_limit", 5_000_000.0))
+    except Exception:
+        return 5_000_000.0
+
+
 def _assess_tax_compliance_independently(
     payment_channel: str,
     amount: float,
     has_invoice_ref: bool,
 ) -> Tuple[str, str]:
     """Principle 2: Safe to pay != Eligible for Tax deduction under NĐ 68/2026."""
-    if payment_channel == "cash" and amount >= 5_000_000.0:
+    cash_limit = _load_cash_expense_limit()
+    if payment_channel == "cash" and amount >= cash_limit:
         return (
             "cash_over_5m_warn",
-            "Lưu ý Thuế (NĐ 68/2026): Giao dịch tiền mặt ≥ 5.000.000đ — dù an toàn, bạn cần thanh toán không dùng tiền mặt để đủ điều kiện chứng từ thuế!",
+            f"Lưu ý Thuế (NĐ 68/2026): Giao dịch tiền mặt ≥ {cash_limit:,.0f}đ — dù an toàn, bạn cần thanh toán không dùng tiền mặt để đủ điều kiện chứng từ thuế!",
         )
     if not has_invoice_ref:
         return (
@@ -233,7 +328,7 @@ def _build_merchant_context_facts(db: Session, merchant: Merchant) -> Tuple[List
         f"Công nợ thực tế tại quán: Đang có {len(pending_invoices)} hóa đơn chờ xử lý/trả (tổng {total_pending:,.0f}đ)."
     )
     facts.append(
-        f"Cập nhật ngày {cur_date.isoformat()}: Không có lệnh cưỡng chế hay phí quyết toán ngoài hệ thống MoMo Đối Tác."
+        f"Dữ liệu nội bộ đến ngày {cur_date.isoformat()}: Ứng dụng chỉ đối chiếu sổ doanh thu và công nợ ghi nhận trong MoMo Đối Tác (không tự tra cứu thông báo pháp lý bên ngoài — hãy kiểm tra trực tiếp trên eTax Mobile hoặc gdt.gov.vn khi cần)."
     )
 
     return facts, {
@@ -244,6 +339,181 @@ def _build_merchant_context_facts(db: Session, merchant: Merchant) -> Tuple[List
         "pending_invoices_count": len(pending_invoices),
         "pending_invoices_total": total_pending,
     }
+
+
+def _build_trusted_vendor_memory(
+    db: Session,
+    merchant_id: str,
+    supplier_name: str,
+    exclude_invoice_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Collect verified trusted accounts/holders for a supplier, excluding unverified & Red-Labeled accounts."""
+    approved_red_accts = {
+        (r[0] or "").strip()
+        for r in db.query(RedLabelCandidate.account_number)
+        .filter(RedLabelCandidate.status == "approved")
+        .all()
+        if r[0]
+    }
+    verified_rows = (
+        db.query(LedgerEntry)
+        .filter(
+            LedgerEntry.merchant_id == merchant_id,
+            LedgerEntry.direction == "out",
+            LedgerEntry.is_verified_vendor.is_(True),
+        )
+        .all()
+    )
+    unverified_inv_ids = {
+        int(r[0])
+        for r in db.query(LedgerEntry.invoice_id)
+        .filter(
+            LedgerEntry.merchant_id == merchant_id,
+            LedgerEntry.direction == "out",
+            LedgerEntry.invoice_id.isnot(None),
+            LedgerEntry.is_verified_vendor.is_(False),
+        )
+        .all()
+        if r[0] is not None
+    }
+
+    trusted_accounts: List[str] = []
+    trusted_holders: List[str] = []
+    acct_payouts: Dict[str, List[float]] = {}
+    past_amounts: List[float] = []
+    latest_trusted_acct = ""
+    latest_trusted_holder = ""
+    latest_trusted_bank = ""
+
+    for r in verified_rows:
+        if _vendor_name_matches(supplier_name, r.counterparty):
+            r_acct = (r.account_number or "").strip()
+            if r_acct and r_acct not in approved_red_accts:
+                if r_acct not in trusted_accounts:
+                    trusted_accounts.append(r_acct)
+                if not latest_trusted_acct:
+                    latest_trusted_acct = r_acct
+                acct_payouts.setdefault(r_acct, []).append(float(r.amount))
+            r_holder = (r.account_holder or "").strip()
+            if r_holder and r_holder not in trusted_holders:
+                trusted_holders.append(r_holder)
+                if not latest_trusted_holder:
+                    latest_trusted_holder = r_holder
+            past_amounts.append(float(r.amount))
+
+    paid_invoices = (
+        db.query(SupplierInvoice)
+        .filter(
+            SupplierInvoice.merchant_id == merchant_id,
+            SupplierInvoice.status == "paid",
+        )
+        .order_by(SupplierInvoice.id.desc())
+        .all()
+    )
+    for inv in paid_invoices:
+        if exclude_invoice_id is not None and inv.id == exclude_invoice_id:
+            continue
+        if inv.id in unverified_inv_ids:
+            continue
+        if not _vendor_name_matches(supplier_name, inv.supplier_name):
+            continue
+        i_acct = (inv.account_number or "").strip()
+        if not i_acct or i_acct in approved_red_accts:
+            continue
+        if i_acct not in trusted_accounts:
+            trusted_accounts.append(i_acct)
+        if not latest_trusted_acct:
+            latest_trusted_acct = i_acct
+        i_holder = (inv.account_holder or "").strip()
+        if i_holder and i_holder not in trusted_holders:
+            trusted_holders.append(i_holder)
+        if not latest_trusted_holder and i_holder:
+            latest_trusted_holder = i_holder
+        if not latest_trusted_bank and inv.bank_name:
+            latest_trusted_bank = inv.bank_name.strip()
+
+    verified_events = (
+        db.query(RiskEvent)
+        .filter(
+            RiskEvent.merchant_id == merchant_id,
+            RiskEvent.scenario == "b2b_impersonation",
+            RiskEvent.owner_feedback.in_(("false_positive", "resolved")),
+        )
+        .order_by(RiskEvent.id.desc())
+        .all()
+    )
+    for ev in verified_events:
+        try:
+            ev_ctx = json.loads(ev.context_json or "{}")
+        except ValueError:
+            ev_ctx = {}
+        if ev_ctx.get("verified_trusted_profile") is not True:
+            continue
+        ev_sup = str(ev_ctx.get("supplier_name") or "").strip()
+        if not _vendor_name_matches(supplier_name, ev_sup):
+            continue
+        e_acct = str(ev_ctx.get("account_number") or "").strip()
+        if not e_acct or e_acct in approved_red_accts:
+            continue
+        if e_acct not in trusted_accounts:
+            trusted_accounts.append(e_acct)
+        if not latest_trusted_acct:
+            latest_trusted_acct = e_acct
+        e_holder = str(ev_ctx.get("account_holder") or "").strip()
+        if e_holder and e_holder not in trusted_holders:
+            trusted_holders.append(e_holder)
+        if not latest_trusted_holder and e_holder:
+            latest_trusted_holder = e_holder
+        e_bank = str(ev_ctx.get("bank_name") or "").strip()
+        if not latest_trusted_bank and e_bank:
+            latest_trusted_bank = e_bank
+
+    return {
+        "trusted_accounts": trusted_accounts,
+        "trusted_holders": trusted_holders,
+        "acct_payouts": acct_payouts,
+        "past_amounts": past_amounts,
+        "latest_trusted_acct": latest_trusted_acct,
+        "latest_trusted_holder": latest_trusted_holder,
+        "latest_trusted_bank": latest_trusted_bank,
+        "approved_red_accts": approved_red_accts,
+    }
+
+
+def _find_fuzzy_duplicate_paid_invoice(
+    all_invoices: List[SupplierInvoice],
+    supplier_name: str,
+    target_amount: float,
+    exclude_invoice_id: Optional[int] = None,
+) -> Optional[SupplierInvoice]:
+    for p in all_invoices:
+        if p.status != "paid" or (exclude_invoice_id is not None and p.id == exclude_invoice_id):
+            continue
+        if _vendor_name_matches(supplier_name, p.supplier_name):
+            p_amt = float(p.amount)
+            if abs(p_amt - target_amount) <= max(50_000.0, p_amt * 0.03):
+                return p
+    return None
+
+
+def _has_confirmed_new_obligation(db: Session, merchant_id: str, invoice_id: int) -> bool:
+    events = (
+        db.query(RiskEvent)
+        .filter(
+            RiskEvent.merchant_id == merchant_id,
+            RiskEvent.scenario == "b2b_impersonation",
+            RiskEvent.owner_feedback == "false_positive",
+        )
+        .all()
+    )
+    for ev in events:
+        try:
+            ctx = json.loads(ev.context_json or "{}")
+        except ValueError:
+            ctx = {}
+        if ctx.get("invoice_id") == invoice_id and ctx.get("scenario_code") == "scenario_2_fuzzy_duplicate":
+            return True
+    return False
 
 
 # ==============================================================================
@@ -331,39 +601,20 @@ def evaluate_vendor_payment(
             "can_verify_and_pay": False,
         }
 
-    # Build Private Vendor Memory from verified LedgerEntry + SupplierInvoice
-    verified_rows = (
-        db.query(LedgerEntry)
-        .filter(
-            LedgerEntry.merchant_id == merchant.id,
-            LedgerEntry.direction == "out",
-            LedgerEntry.is_verified_vendor.is_(True),
-        )
-        .all()
+    # Canonical supplier from DB when linked to an invoice so client supplier_name overrides cannot bypass vendor memory
+    canonical_supplier = (linked_inv.supplier_name or "").strip() or supplier if linked_inv is not None else supplier
+
+    # Build Private Vendor Memory from verified LedgerEntry + paid SupplierInvoice (no unverified/Red-Label poisoning)
+    mem = _build_trusted_vendor_memory(
+        db,
+        merchant.id,
+        canonical_supplier,
+        exclude_invoice_id=linked_inv.id if linked_inv is not None else None,
     )
-
-    trusted_accounts: List[str] = []
-    trusted_holders: List[str] = []
-    acct_payouts: Dict[str, List[float]] = {}
-    past_amounts: List[float] = []
-
-    for r in verified_rows:
-        if _vendor_name_matches(supplier, r.counterparty):
-            if r.account_number:
-                if r.account_number not in trusted_accounts:
-                    trusted_accounts.append(r.account_number)
-                acct_payouts.setdefault(r.account_number, []).append(float(r.amount))
-            if r.account_holder and r.account_holder not in trusted_holders:
-                trusted_holders.append(r.account_holder)
-            past_amounts.append(float(r.amount))
-
-    for inv in all_invoices:
-        if _vendor_name_matches(supplier, inv.supplier_name) and inv.account_number:
-            if (linked_inv is None or inv.id != linked_inv.id) or inv.account_number == acct:
-                if inv.account_number not in trusted_accounts:
-                    trusted_accounts.append(inv.account_number)
-                if inv.account_holder and inv.account_holder not in trusted_holders:
-                    trusted_holders.append(inv.account_holder)
+    trusted_accounts: List[str] = mem["trusted_accounts"]
+    trusted_holders: List[str] = mem["trusted_holders"]
+    acct_payouts: Dict[str, List[float]] = mem["acct_payouts"]
+    past_amounts: List[float] = mem["past_amounts"]
 
     known_vendor = len(trusted_accounts) > 0
     avg_amt = sum(past_amounts) / len(past_amounts) if past_amounts else req_amt
@@ -390,6 +641,16 @@ def evaluate_vendor_payment(
     can_verify_pay = True
     title = ""
     summary = ""
+
+    # Precompute impersonation / urgent-scam signals so Scenario #7 over-billing cannot mask them (F6)
+    is_impersonation_switch = False
+    is_new_vendor_urgent = False
+    if known_vendor and acct not in trusted_accounts:
+        sim = max((_holder_similarity(holder, h) for h in trusted_holders), default=0.0)
+        if not (sim >= 0.65 and not urgency_hits and not personal_acct_claim):
+            is_impersonation_switch = True
+    elif not known_vendor and (len(urgency_hits) >= 2 or personal_acct_claim):
+        is_new_vendor_urgent = True
 
     # --------------------------------------------------------------------------
     # SCENARIO #1: Exact duplicate payment on an already-PAID invoice
@@ -426,6 +687,48 @@ def evaluate_vendor_payment(
         title = f"KỊCH BẢN #1 — CHẶN TRẢ TRÙNG: Hóa đơn {exact_paid_inv.invoice_code} đã trả!"
         summary = f"Tránh thất thoát trả trùng {req_amt:,.0f}đ dựa trên bằng chứng giao dịch ngày {exact_paid_inv.paid_date}."
 
+    elif is_impersonation_switch:
+        # SCENARIO #5: Impersonation Account Switch MUST take priority over Scenario #7 over-invoicing!
+        decision = "HOLD"
+        score = min(98.0, 88.0 + len(urgency_hits) * 3.0)
+        layer = "hybrid"
+        pause_seconds = 15
+        blind_spot_alert = red is None
+        scenario_code = "scenario_5_b2b_impersonation"
+        can_report_red = True
+        if linked_inv is not None and linked_inv.status in ("pending", "partial"):
+            linked_inv.status = "on_hold_verification"
+        reasons = [
+            f"LỆCH HỒ SƠ NCC: {canonical_supplier} luôn dùng {', '.join(trusted_accounts)} nhưng yêu cầu mới trỏ sang '{acct}' ({holder or 'Không rõ'}).",
+            "Nguyên tắc dòng tiền: Tạm giữ xác minh nhưng VẪN GIỮ KHOẢN NỢ trong dự báo 14 ngày, chưa ghi là đã thanh toán.",
+        ]
+        if linked_inv is not None and supplier and not _vendor_name_matches(supplier, canonical_supplier):
+            reasons.append("Tên NCC trong yêu cầu khác với hóa đơn gốc trong sổ CFO.")
+        if linked_inv is not None:
+            rem_conf = max(0.0, float(linked_inv.amount) - float(getattr(linked_inv, "paid_amount", 0.0) or 0.0))
+            if req_amt > rem_conf * 1.001 + 1.0:
+                reasons.append(f"Số tiền yêu cầu ({req_amt:,.0f}đ) cũng vượt đơn xác nhận ({rem_conf:,.0f}đ).")
+        if urgency_hits:
+            reasons.append(f"Tin nhắn có dấu hiệu ép chuyển gấp ({', '.join(urgency_hits[:3])}).")
+        title = f"KỊCH BẢN #5 — NGHI GIẢ NCC ĐỔI STK ({canonical_supplier})!"
+        summary = "Tạm dừng 15s xác minh qua số liên hệ cũ; giữ nguyên nghĩa vụ trả trên CFO."
+
+    elif is_new_vendor_urgent:
+        decision = "HOLD"
+        score = 84.0
+        layer = "text_l3"
+        pause_seconds = 15
+        scenario_code = "new_vendor_urgent_scam"
+        can_report_red = True
+        if linked_inv is not None and linked_inv.status in ("pending", "partial"):
+            linked_inv.status = "on_hold_verification"
+        reasons = [
+            f"Đối tác mới '{supplier}' chưa có lịch sử giao dịch tại quán.",
+            f"Tin nhắn thúc ép chuyển tiền bất thường ({', '.join(urgency_hits[:3])}).",
+        ]
+        title = "DIGITAL PAUSE 15s: Đối tác mới kèm tin nhắn thúc ép"
+        summary = "Tạm dừng vì ngôn ngữ ép chuyển tiền bất thường."
+
     # --------------------------------------------------------------------------
     # SCENARIO #7: Requested amount exceeds confirmed unpaid invoice balance
     # --------------------------------------------------------------------------
@@ -456,15 +759,13 @@ def evaluate_vendor_payment(
     # --------------------------------------------------------------------------
     if not title:
         # Check for recent paid invoice of SAME supplier with SIMILAR amount (±3%)
-        fuzzy_match: Optional[SupplierInvoice] = None
-        for p in all_invoices:
-            if p.status != "paid" or (linked_inv is not None and p.id == linked_inv.id):
-                continue
-            if _vendor_name_matches(supplier, p.supplier_name):
-                p_amt = float(p.amount)
-                if abs(p_amt - req_amt) <= max(50_000.0, p_amt * 0.03):
-                    fuzzy_match = p
-                    break
+        fuzzy_target_amt = float(linked_inv.amount) if linked_inv is not None else req_amt
+        fuzzy_match = _find_fuzzy_duplicate_paid_invoice(
+            all_invoices,
+            canonical_supplier,
+            fuzzy_target_amt,
+            exclude_invoice_id=linked_inv.id if linked_inv is not None else None,
+        )
 
         prior_period = getattr(fuzzy_match, "billing_period", "") if fuzzy_match else ""
         is_distinct_new_period = bool(fuzzy_match and req_period and prior_period and req_period != prior_period)
@@ -476,6 +777,19 @@ def evaluate_vendor_payment(
                 days_since_paid = max(0, (cur_date - datetime.strptime(fuzzy_match.paid_date, "%Y-%m-%d").date()).days)
             except ValueError:
                 days_since_paid = 999
+
+        is_unconfirmed_fuzzy_dup = bool(
+            fuzzy_match is not None
+            and not is_distinct_new_period
+            and days_since_paid <= 10
+            and (
+                linked_inv is None
+                or (
+                    float(getattr(linked_inv, "paid_amount", 0.0) or 0.0) <= 0.0
+                    and not _has_confirmed_new_obligation(db, merchant.id, linked_inv.id)
+                )
+            )
+        )
 
         if acct in trusted_accounts:
             # Check JPMorgan Trust-Building pattern (1 small prior test payout, now >= 3x spike)
@@ -491,7 +805,7 @@ def evaluate_vendor_payment(
                 ]
                 title = f"Cảnh báo tăng vọt trên STK mới: {supplier}"
                 summary = "STK mới có 1 lần giao dịch nhỏ — nên xác minh lại trước khi chuyển khoản lớn."
-            elif linked_inv is None and fuzzy_match is not None and not is_distinct_new_period and days_since_paid <= 10:
+            elif is_unconfirmed_fuzzy_dup:
                 # SCENARIO #2: Fuzzy duplicate disguised with new code/wording within 10 days (same/missing period)
                 decision = "CAUTION"
                 score = 68.0
@@ -587,12 +901,14 @@ def evaluate_vendor_payment(
                 if linked_inv is not None and linked_inv.status in ("pending", "partial"):
                     linked_inv.status = "on_hold_verification"
                 reasons = [
-                    f"LỆCH HỒ SƠ NCC: {supplier} luôn dùng {', '.join(trusted_accounts)} nhưng yêu cầu mới trỏ sang '{acct}' ({holder or 'Không rõ'}).",
+                    f"LỆCH HỒ SƠ NCC: {canonical_supplier} luôn dùng {', '.join(trusted_accounts)} nhưng yêu cầu mới trỏ sang '{acct}' ({holder or 'Không rõ'}).",
                     "Nguyên tắc dòng tiền: Tạm giữ xác minh nhưng VẪN GIỮ KHOẢN NỢ trong dự báo 14 ngày, chưa ghi là đã thanh toán.",
                 ]
+                if linked_inv is not None and supplier and not _vendor_name_matches(supplier, canonical_supplier):
+                    reasons.append("Tên NCC trong yêu cầu khác với hóa đơn gốc trong sổ CFO.")
                 if urgency_hits:
                     reasons.append(f"Tin nhắn có dấu hiệu ép chuyển gấp ({', '.join(urgency_hits[:3])}).")
-                title = f"KỊCH BẢN #5 — NGHI GIẢ NCC ĐỔI STK ({supplier})!"
+                title = f"KỊCH BẢN #5 — NGHI GIẢ NCC ĐỔI STK ({canonical_supplier})!"
                 summary = "Tạm dừng 15s xác minh qua số liên hệ cũ; giữ nguyên nghĩa vụ trả trên CFO."
         else:
             if len(urgency_hits) >= 2 or personal_acct_claim:
@@ -635,7 +951,7 @@ def evaluate_vendor_payment(
                 "invoice_id": linked_inv.id if linked_inv else payload.invoice_id,
                 "invoice_code": inv_code or (linked_inv.invoice_code if linked_inv else ""),
                 "billing_period": req_period,
-                "supplier_name": supplier,
+                "supplier_name": canonical_supplier,
                 "account_number": acct,
                 "account_holder": holder,
                 "bank_name": payload.bank_name,
@@ -648,7 +964,9 @@ def evaluate_vendor_payment(
                 "tax_doc_status": tax_doc_status,
                 "tax_compliance_note": tax_note,
                 "blind_spot_alert": blind_spot_alert,
+                "request_message": payload.request_message,
                 "trusted_accounts": trusted_accounts,
+                "trusted_holders": trusted_holders,
             },
             ensure_ascii=False,
         ),
@@ -669,7 +987,14 @@ def evaluate_vendor_payment(
         f"{scenario_code}: {supplier} -> {acct} ({score:.0f}/100)",
     )
 
-    network_label = "Nhãn Xanh trên mạng MoMo (Chưa bị tố cáo)" if red is None else f"Đang chờ Admin duyệt ({red.status})"
+    if red is None:
+        network_label = "Nhãn Xanh trên mạng MoMo (Chưa bị tố cáo)"
+    elif red.status == "pending":
+        network_label = "Đang chờ Admin MoMo duyệt Nhãn Đỏ"
+    elif red.status == "rejected":
+        network_label = "Đã từng báo cáo · Admin MoMo đã bác bỏ (chưa gắn Nhãn Đỏ)"
+    else:
+        network_label = f"Trạng thái Nhãn Đỏ: {red.status}"
     return {
         **_serialize_risk_event(ev),
         "scenario_code": scenario_code,
@@ -761,43 +1086,14 @@ def screen_new_payable(
                 "billing_period": getattr(exact_paid, "billing_period", ""),
             }
 
-    # 3. Build Vendor Memory from verified LedgerEntry + prior SupplierInvoice
-    verified_rows = (
-        db.query(LedgerEntry)
-        .filter(
-            LedgerEntry.merchant_id == merchant.id,
-            LedgerEntry.direction == "out",
-            LedgerEntry.is_verified_vendor.is_(True),
-        )
-        .all()
-    )
-    past_amounts: List[float] = []
-    latest_trusted_acct = ""
-    latest_trusted_holder = ""
-    latest_trusted_bank = ""
-
-    for r in verified_rows:
-        if _vendor_name_matches(supplier, r.counterparty):
-            if r.account_number and r.account_number not in trusted_accounts:
-                trusted_accounts.append(r.account_number)
-                latest_trusted_acct = r.account_number
-            if r.account_holder and r.account_holder not in trusted_holders:
-                trusted_holders.append(r.account_holder)
-                latest_trusted_holder = r.account_holder
-            past_amounts.append(float(r.amount))
-
-    for p in all_invoices:
-        if _vendor_name_matches(supplier, p.supplier_name) and p.account_number:
-            if p.account_number not in trusted_accounts:
-                trusted_accounts.append(p.account_number)
-                if not latest_trusted_acct:
-                    latest_trusted_acct = p.account_number
-            if p.account_holder and p.account_holder not in trusted_holders:
-                trusted_holders.append(p.account_holder)
-                if not latest_trusted_holder:
-                    latest_trusted_holder = p.account_holder
-            if not latest_trusted_bank and p.bank_name:
-                latest_trusted_bank = p.bank_name
+    # 3. Build Vendor Memory from verified LedgerEntry + paid SupplierInvoice (no unverified/Red-Label poisoning)
+    mem = _build_trusted_vendor_memory(db, merchant.id, supplier, exclude_invoice_id=inv.id)
+    trusted_accounts = mem["trusted_accounts"]
+    trusted_holders = mem["trusted_holders"]
+    past_amounts: List[float] = mem["past_amounts"]
+    latest_trusted_acct = mem["latest_trusted_acct"]
+    latest_trusted_holder = mem["latest_trusted_holder"]
+    latest_trusted_bank = mem["latest_trusted_bank"]
 
     known_vendor = len(trusted_accounts) > 0
     avg_amt = sum(past_amounts) / len(past_amounts) if past_amounts else req_amt
@@ -811,6 +1107,22 @@ def screen_new_payable(
             holder = latest_trusted_holder
         if latest_trusted_bank and not inv.bank_name:
             inv.bank_name = latest_trusted_bank
+
+    # Defense-in-depth Red Label check in case acct was populated by auto-fill
+    if decision is None and acct:
+        red_after_fill = (
+            db.query(RedLabelCandidate)
+            .filter(RedLabelCandidate.account_number == acct, RedLabelCandidate.status == "approved")
+            .first()
+        )
+        if red_after_fill is not None:
+            inv.status = "on_hold_verification"
+            decision = "HOLD"
+            score = 100.0
+            sc = "red_label_blocked"
+            title = f"Chặn tài khoản cảnh báo lừa đảo: {acct}"
+            summary = f"Khoản phải trả mới cho {supplier} ({req_amt:,.0f}đ) đang trỏ tới tài khoản bị chặn trên MoMo."
+            reasons = [f"STK {acct} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red_after_fill.reason})."]
 
     # 4. Fuzzy duplicate / Bank switch / High-value new payable checks
     if decision is None:
@@ -929,6 +1241,246 @@ def screen_new_payable(
     }
 
 
+def verify_payable_before_direct_pay(
+    db: Session,
+    merchant: Merchant,
+    user: User,
+    inv: SupplierInvoice,
+) -> bool:
+    """Enforce server-side B2B checks on direct invoice payment & prevent Vendor Memory poisoning."""
+    acct = (inv.account_number or "").strip()
+    holder = (inv.account_holder or "").strip()
+    supplier = (inv.supplier_name or "").strip()
+    inv_code = (inv.invoice_code or "").strip()
+    req_amt = float(inv.amount or 0.0)
+
+    all_invoices = (
+        db.query(SupplierInvoice)
+        .filter(SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.id != inv.id)
+        .all()
+    )
+    mem = _build_trusted_vendor_memory(db, merchant.id, supplier, exclude_invoice_id=inv.id)
+    trusted_accounts: List[str] = mem["trusted_accounts"]
+    trusted_holders: List[str] = mem["trusted_holders"]
+
+    existing_events = (
+        db.query(RiskEvent)
+        .filter(RiskEvent.merchant_id == merchant.id, RiskEvent.scenario == "b2b_impersonation")
+        .order_by(RiskEvent.id.desc())
+        .all()
+    )
+    has_approved_event = False
+    has_pending_for_inv = False
+    for ev in existing_events:
+        try:
+            ctx = json.loads(ev.context_json or "{}")
+        except ValueError:
+            ctx = {}
+        if ctx.get("invoice_id") != inv.id:
+            continue
+        if ev.owner_feedback == "pending" and ev.decision in ("HOLD", "CAUTION"):
+            has_pending_for_inv = True
+        ctx_acct = (ctx.get("account_number") or "").strip()
+        if (not acct or not ctx_acct or ctx_acct == acct) and (
+            ev.decision == "ALLOW" or ev.owner_feedback == "false_positive"
+        ):
+            has_approved_event = True
+
+    # 1. Exact duplicate check against already-paid invoice with identical code
+    if inv_code and not has_approved_event:
+        exact_paid = next(
+            (i for i in all_invoices if i.status == "paid" and i.invoice_code.strip().upper() == inv_code.upper()),
+            None,
+        )
+        if exact_paid is not None:
+            inv.status = "on_hold_verification"
+            if not has_pending_for_inv:
+                msg = f"Mã {exact_paid.invoice_code} của {exact_paid.supplier_name} đã trả ngày {exact_paid.paid_date}."
+                db.add(
+                    RiskEvent(
+                        merchant_id=merchant.id,
+                        scenario="b2b_impersonation",
+                        decision="HOLD",
+                        risk_score=99.0,
+                        layer_triggered="rule_l1",
+                        title=f"Nghi trùng hóa đơn đã thanh toán ({exact_paid.invoice_code})",
+                        summary=msg,
+                        reasons_json=json.dumps([msg], ensure_ascii=False),
+                        context_json=json.dumps(
+                            {
+                                "scenario_code": "scenario_1_exact_duplicate_paid",
+                                "invoice_id": inv.id,
+                                "invoice_code": inv.invoice_code,
+                                "supplier_name": supplier,
+                                "account_number": acct,
+                                "account_holder": holder,
+                                "bank_name": (inv.bank_name or "").strip(),
+                                "amount": req_amt,
+                                "avoided_duplicate_amount": req_amt,
+                                "trusted_accounts": trusted_accounts,
+                                "trusted_holders": trusted_holders,
+                            },
+                            ensure_ascii=False,
+                        ),
+                        created_by_user_id=user.id,
+                    )
+                )
+            db.commit()
+            write_audit_log(
+                db,
+                actor_email=user.email,
+                actor_role=user.role,
+                merchant_id=merchant.id,
+                action="PAY_BLOCKED_DUPLICATE",
+                resource=f"/api/v1/cfo/invoices/{inv.id}/pay",
+                status_code=409,
+                detail=f"Chặn thanh toán hóa đơn {inv.invoice_code} nghi trùng mã đã trả.",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Hóa đơn {inv.invoice_code} trùng mã đã thanh toán ({exact_paid.paid_date}). Vui lòng kiểm tra tại mục An toàn.",
+            )
+
+    # 1b. Unconfirmed fuzzy duplicate check against recently paid invoice (#2)
+    if float(getattr(inv, "paid_amount", 0.0) or 0.0) <= 0.0 and not _has_confirmed_new_obligation(db, merchant.id, inv.id):
+        fuzzy_match = _find_fuzzy_duplicate_paid_invoice(all_invoices, supplier, req_amt, exclude_invoice_id=inv.id)
+        if fuzzy_match is not None:
+            req_period = (getattr(inv, "billing_period", "") or "").strip()
+            prior_period = (getattr(fuzzy_match, "billing_period", "") or "").strip()
+            is_distinct_new_period = bool(req_period and prior_period and req_period != prior_period)
+            cur_date = get_settings().today
+            days_since_paid = 999
+            if fuzzy_match.paid_date:
+                try:
+                    days_since_paid = max(0, (cur_date - datetime.strptime(fuzzy_match.paid_date, "%Y-%m-%d").date()).days)
+                except ValueError:
+                    days_since_paid = 999
+            if not is_distinct_new_period and days_since_paid <= 10:
+                if not has_pending_for_inv:
+                    msg = f"Khoản mới {req_amt:,.0f}đ giống hóa đơn {fuzzy_match.invoice_code} đã trả cách đây {days_since_paid} ngày."
+                    db.add(
+                        RiskEvent(
+                            merchant_id=merchant.id,
+                            scenario="b2b_impersonation",
+                            decision="CAUTION",
+                            risk_score=68.0,
+                            layer_triggered="rule_l1",
+                            title=f"Nghi trùng khoản đã trả ({fuzzy_match.invoice_code})",
+                            summary=msg,
+                            reasons_json=json.dumps([msg], ensure_ascii=False),
+                            context_json=json.dumps(
+                                {
+                                    "scenario_code": "scenario_2_fuzzy_duplicate",
+                                    "invoice_id": inv.id,
+                                    "invoice_code": inv.invoice_code,
+                                    "billing_period": req_period,
+                                    "supplier_name": supplier,
+                                    "account_number": acct,
+                                    "account_holder": holder,
+                                    "bank_name": (inv.bank_name or "").strip(),
+                                    "amount": req_amt,
+                                    "avoided_duplicate_amount": req_amt,
+                                    "matched_prior_invoice": {
+                                        "invoice_id": fuzzy_match.id,
+                                        "invoice_code": fuzzy_match.invoice_code,
+                                        "supplier_name": fuzzy_match.supplier_name,
+                                        "amount": float(fuzzy_match.amount),
+                                        "paid_date": fuzzy_match.paid_date,
+                                        "billing_period": prior_period,
+                                    },
+                                    "trusted_accounts": trusted_accounts,
+                                    "trusted_holders": trusted_holders,
+                                },
+                                ensure_ascii=False,
+                            ),
+                            created_by_user_id=user.id,
+                        )
+                    )
+                db.commit()
+                write_audit_log(
+                    db,
+                    actor_email=user.email,
+                    actor_role=user.role,
+                    merchant_id=merchant.id,
+                    action="PAY_BLOCKED_FUZZY_DUPLICATE",
+                    resource=f"/api/v1/cfo/invoices/{inv.id}/pay",
+                    status_code=409,
+                    detail=f"Chặn thanh toán hóa đơn {inv.invoice_code} nghi trùng mờ với {fuzzy_match.invoice_code}.",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Khoản phải trả nghi trùng với hóa đơn đã thanh toán gần đây. Vui lòng chọn 'Xác nhận đợt mới' hoặc 'Hủy yêu cầu trùng' tại mục An toàn trước khi chi tiền.",
+                )
+
+    # 2. Known supplier using an unverified/changed destination account
+    if trusted_accounts and acct and acct not in trusted_accounts and not has_approved_event:
+        inv.status = "on_hold_verification"
+        if not has_pending_for_inv:
+            msg = f"Khoản trả {req_amt:,.0f}đ trỏ sang tài khoản lạ {acct} (chưa xác minh qua An toàn)."
+            db.add(
+                RiskEvent(
+                    merchant_id=merchant.id,
+                    scenario="b2b_impersonation",
+                    decision="HOLD",
+                    risk_score=90.0,
+                    layer_triggered="rule_l1",
+                    title=f"Người nhận đã thay đổi: {supplier}",
+                    summary=msg,
+                    reasons_json=json.dumps([msg], ensure_ascii=False),
+                    context_json=json.dumps(
+                        {
+                            "scenario_code": "scenario_5_b2b_impersonation",
+                            "invoice_id": inv.id,
+                            "invoice_code": inv.invoice_code,
+                            "supplier_name": supplier,
+                            "account_number": acct,
+                            "account_holder": holder,
+                            "bank_name": (inv.bank_name or "").strip(),
+                            "amount": req_amt,
+                            "trusted_accounts": trusted_accounts,
+                            "trusted_holders": trusted_holders,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    created_by_user_id=user.id,
+                )
+            )
+        db.commit()
+        write_audit_log(
+            db,
+            actor_email=user.email,
+            actor_role=user.role,
+            merchant_id=merchant.id,
+            action="PAY_BLOCKED_UNVERIFIED_VENDOR",
+            resource=f"/api/v1/cfo/invoices/{inv.id}/pay",
+            status_code=409,
+            detail=f"Chặn thanh toán STK lạ {acct} của {supplier} vì chưa xác minh.",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tài khoản nhận chưa khớp lịch sử nhà cung cấp. Vui lòng kiểm tra và xác minh tại mục An toàn trước khi thanh toán.",
+        )
+
+    # Only mark ledger entry as verified vendor when destination account is genuinely trusted or explicitly approved
+    return bool(acct and ((acct in trusted_accounts) or has_approved_event))
+
+
+def _event_exec_scope(merchant_id: str, event_id: int, action: str) -> str:
+    raw = f"sh_ev:{merchant_id}:{event_id}:{action}"
+    return raw if len(raw) <= 64 else f"sh_ev:{event_id}:{action}"[:64]
+
+
+def _resolve_risk_event_once(db: Session, merchant: Merchant, ev: RiskEvent, action: str, ctx: Dict[str, Any]) -> str:
+    exec_scope = _event_exec_scope(merchant.id, ev.id, action)
+    executed = ctx.get("executed_actions") or {}
+    if action in executed or lookup_idempotent_response(db, "once", exec_scope) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Giao dịch cho sự kiện này đã được thực hiện trước đó. Vui lòng kiểm tra lại để tạo lượt thanh toán mới.",
+        )
+    return exec_scope
+
+
 def resolve_vendor_risk_action(
     db: Session,
     merchant: Merchant,
@@ -942,8 +1494,19 @@ def resolve_vendor_risk_action(
     )
     if ev is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy sự kiện kiểm tra rủi ro.")
+    if ev.scenario != "b2b_impersonation":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Thao tác này chỉ áp dụng cho sự kiện kiểm tra nhà cung cấp B2B.",
+        )
+
+    action_scope = f"shield_vendor_action:{merchant.id}:{payload.risk_event_id}:{payload.action}"
+    cached_action = lookup_idempotent_response(db, payload.idempotency_key, action_scope)
+    if cached_action is not None:
+        return cached_action["body"]
 
     ctx = json.loads(ev.context_json or "{}")
+    sc_ev = str(ctx.get("scenario_code") or "").strip()
     acct = str(ctx.get("account_number", "")).strip()
     holder = str(ctx.get("account_holder", "")).strip()
     supplier = str(ctx.get("supplier_name", "")).strip()
@@ -955,6 +1518,8 @@ def resolve_vendor_risk_action(
     if payload.action == "report_red_label":
         if not acct:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Thiếu STK để báo cáo lên MoMo Ops.")
+        already_rewarded = bool(ctx.get("score_rewarded"))
+        was_pending = ev.owner_feedback == "pending"
         ev.owner_feedback = "confirmed_fraud"
         cand = db.query(RedLabelCandidate).filter(RedLabelCandidate.account_number == acct).first()
         if cand is None:
@@ -975,18 +1540,23 @@ def resolve_vendor_risk_action(
             cand.risk_score = max(float(cand.risk_score), float(ev.risk_score))
             cand.updated_at = now_str
 
-        merchant.transparency_score = min(100.0, float(merchant.transparency_score or 80.0) + 1.0)
+        if was_pending and not already_rewarded:
+            merchant.transparency_score = min(100.0, float(merchant.transparency_score or 80.0) + 1.0)
+            ctx["score_rewarded"] = True
+            ev.context_json = json.dumps(ctx, ensure_ascii=False)
         db.commit()
 
         msg = f"Đã đẩy STK {acct} lên Hàng đợi Nhãn Đỏ của Admin MoMo (vẫn giữ nguyên khoản nợ trên CFO chờ STK chuẩn)!"
         write_audit_log(db, user.email, user.role, "REPORT_RED_LABEL", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
-        return {
+        resp = {
             "ok": True,
             "action": "report_red_label",
             "message": msg,
             "red_label_status": cand.status,
             "dashboard": get_cfo_dashboard(db, merchant),
         }
+        save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+        return resp
 
     def _build_receipt(inv_obj: SupplierInvoice, p_res: Dict[str, Any]) -> Dict[str, Any]:
         return {
@@ -1011,18 +1581,75 @@ def resolve_vendor_risk_action(
             )
             if inv is not None and inv.status in ("pending", "partial"):
                 inv.status = "on_hold_verification"
-        ev.owner_feedback = "pending"
+        if ev.owner_feedback not in ("confirmed_fraud", "resolved"):
+            ev.owner_feedback = "pending"
         db.commit()
         msg = "Đã giữ lại khoản phải trả chờ xác minh. Tiền chưa chuyển."
         write_audit_log(db, user.email, user.role, "HOLD_FOR_VERIFICATION", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
-        return {
+        resp = {
             "ok": True,
             "action": "hold_for_verification",
             "message": msg,
             "dashboard": get_cfo_dashboard(db, merchant),
         }
+        save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+        return resp
+
+    if payload.action == "release_hold_to_original":
+        if sc_ev in ("scenario_1_exact_duplicate_paid", "scenario_2_fuzzy_duplicate"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Hóa đơn nghi trùng không thể mở lại theo tài khoản cũ — vui lòng chọn Hủy yêu cầu trùng.",
+            )
+        if invoice_id:
+            inv = (
+                db.query(SupplierInvoice)
+                .filter(SupplierInvoice.id == int(invoice_id), SupplierInvoice.merchant_id == merchant.id)
+                .first()
+            )
+            if inv is not None and inv.status == "on_hold_verification":
+                mem = _build_trusted_vendor_memory(db, merchant.id, inv.supplier_name, exclude_invoice_id=inv.id)
+                cur_acct = (inv.account_number or "").strip()
+                is_cur_trusted = bool(
+                    cur_acct
+                    and cur_acct in mem["trusted_accounts"]
+                    and cur_acct not in mem["approved_red_accts"]
+                )
+                if not is_cur_trusted:
+                    if mem["latest_trusted_acct"]:
+                        inv.account_number = mem["latest_trusted_acct"]
+                        if mem["latest_trusted_holder"]:
+                            inv.account_holder = mem["latest_trusted_holder"]
+                        if mem["latest_trusted_bank"]:
+                            inv.bank_name = mem["latest_trusted_bank"]
+                    else:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail="Chưa có tài khoản gốc đã xác thực của nhà cung cấp để khôi phục.",
+                        )
+                inv.status = "partial" if float(getattr(inv, "paid_amount", 0.0) or 0.0) > 0 else "pending"
+        if ev.owner_feedback == "pending":
+            ev.owner_feedback = "confirmed_fraud"
+        db.commit()
+        msg = "Đã hủy yêu cầu đổi người nhận và mở lại thanh toán theo tài khoản gốc đã lưu."
+        write_audit_log(db, user.email, user.role, "RELEASE_HOLD_TO_ORIGINAL", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
+        resp = {
+            "ok": True,
+            "action": "release_hold_to_original",
+            "message": msg,
+            "dashboard": get_cfo_dashboard(db, merchant),
+        }
+        save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+        return resp
 
     if payload.action == "reject_duplicate":
+        if sc_ev not in ("scenario_1_exact_duplicate_paid", "scenario_2_fuzzy_duplicate"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Thao tác 'Hủy yêu cầu trùng' chỉ áp dụng cho cảnh báo trùng hóa đơn.",
+            )
+        already_rewarded = bool(ctx.get("score_rewarded"))
+        was_pending = ev.owner_feedback == "pending"
         ev.owner_feedback = "confirmed_fraud"
         if invoice_id:
             inv = (
@@ -1032,19 +1659,49 @@ def resolve_vendor_risk_action(
             )
             if inv is not None and inv.status != "paid":
                 inv.status = "duplicate_rejected"
-        merchant.transparency_score = min(100.0, float(merchant.transparency_score or 80.0) + 1.0)
+            sibling_evs = (
+                db.query(RiskEvent)
+                .filter(
+                    RiskEvent.merchant_id == merchant.id,
+                    RiskEvent.scenario == "b2b_impersonation",
+                    RiskEvent.owner_feedback == "pending",
+                    RiskEvent.id != ev.id,
+                )
+                .all()
+            )
+            for sib in sibling_evs:
+                try:
+                    sib_ctx = json.loads(sib.context_json or "{}")
+                except ValueError:
+                    sib_ctx = {}
+                if sib_ctx.get("invoice_id") == int(invoice_id) and sib_ctx.get("scenario_code") in (
+                    "scenario_1_exact_duplicate_paid",
+                    "scenario_2_fuzzy_duplicate",
+                ):
+                    sib.owner_feedback = "confirmed_fraud"
+        if was_pending and not already_rewarded:
+            merchant.transparency_score = min(100.0, float(merchant.transparency_score or 80.0) + 1.0)
+            ctx["score_rewarded"] = True
+            ev.context_json = json.dumps(ctx, ensure_ascii=False)
         db.commit()
         msg = f"Đã chặn & từ chối yêu cầu trùng lặp ({req_amt:,.0f}đ) — bảo toàn số dư & sổ thuế!"
         write_audit_log(db, user.email, user.role, "REJECT_DUPLICATE_INVOICE", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
-        return {
+        resp = {
             "ok": True,
             "action": "reject_duplicate",
             "avoided_amount": req_amt,
             "message": msg,
             "dashboard": get_cfo_dashboard(db, merchant),
         }
+        save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+        return resp
 
     if payload.action == "pay_confirmed_only":
+        if sc_ev != "scenario_7_over_invoiced_dispute":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Thao tác 'Trả đúng phần xác nhận' chỉ áp dụng cho cảnh báo đòi vượt giá trị hóa đơn (Kịch bản #7).",
+            )
         if not invoice_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Thiếu hóa đơn CFO liên kết.")
         inv = (
@@ -1054,39 +1711,252 @@ def resolve_vendor_risk_action(
         )
         if inv is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hóa đơn CFO.")
-        ev.owner_feedback = "resolved"
         if inv.status == "on_hold_verification":
-            inv.status = "pending"
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Hóa đơn đang tạm giữ xác minh, không thể dùng thao tác trả phần xác nhận.",
+            )
+        disp_val = float(ctx.get("disputed_amount") or getattr(inv, "disputed_amount", 0.0) or 0.0)
         rem_confirmed = max(0.0, float(inv.amount) - float(getattr(inv, "paid_amount", 0.0) or 0.0))
-        idem = payload.idempotency_key or f"shield-confirmed-{ev.id}-{inv.id}"
-        pay_res = pay_payable(
-            db,
-            merchant,
-            user,
-            inv.id,
-            idempotency_key=idem,
-            pay_amount=rem_confirmed,
-            payment_channel=pay_ch,
-        )
+        exec_scope = _resolve_risk_event_once(db, merchant, ev, "pay_confirmed_only", ctx)
+        idem = f"shield-confirmed-{ev.id}-{inv.id}"
+        try:
+            reserve_idempotent_key(db, "once", exec_scope, 200)
+            ctx.setdefault("executed_actions", {})["pay_confirmed_only"] = {"at": now_str}
+            ev.context_json = json.dumps(ctx, ensure_ascii=False)
+            ev.owner_feedback = "resolved"
+            if disp_val > 0:
+                inv.disputed_amount = disp_val
+            pay_res = pay_payable(
+                db,
+                merchant,
+                user,
+                inv.id,
+                idempotency_key=idem,
+                pay_amount=rem_confirmed,
+                payment_channel=pay_ch,
+                allow_on_hold=False,
+            )
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Giao dịch cho sự kiện này đã được thực hiện trước đó. Vui lòng kiểm tra lại để tạo lượt thanh toán mới.",
+            )
+        except HTTPException:
+            db.rollback()
+            raise
         msg = f"Đã thanh toán đúng phần xác nhận {rem_confirmed:,.0f}đ; phần chênh lệch tranh chấp vẫn được tách riêng chờ chứng từ."
         write_audit_log(db, user.email, user.role, "PAY_CONFIRMED_ONLY", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
-        return {
+        resp = {
             "ok": True,
             "action": "pay_confirmed_only",
             "message": msg,
             "receipt": _build_receipt(inv, pay_res),
             "dashboard": pay_res["dashboard"],
         }
+        save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+        return resp
+
+    if payload.action == "resolve_dispute_reject":
+        if sc_ev != "scenario_7_over_invoiced_dispute":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Thao tác 'Từ chối phần vượt' chỉ áp dụng cho cảnh báo đòi vượt giá trị hóa đơn (Kịch bản #7).",
+            )
+        if not invoice_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Thiếu hóa đơn CFO liên kết.")
+        inv = (
+            db.query(SupplierInvoice)
+            .filter(SupplierInvoice.id == int(invoice_id), SupplierInvoice.merchant_id == merchant.id)
+            .first()
+        )
+        if inv is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hóa đơn CFO.")
+        disp_val = float(getattr(inv, "disputed_amount", 0.0) or 0.0)
+        inv.disputed_amount = 0.0
+        ev.owner_feedback = "resolved"
+        db.commit()
+        msg = f"Đã từ chối & đóng phần chênh lệch tranh chấp ({disp_val:,.0f}đ) cho {inv.supplier_name}."
+        write_audit_log(db, user.email, user.role, "RESOLVE_DISPUTE_REJECT", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
+        resp = {
+            "ok": True,
+            "action": "resolve_dispute_reject",
+            "message": msg,
+            "dashboard": get_cfo_dashboard(db, merchant),
+        }
+        save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+        return resp
+
+    if payload.action == "resolve_dispute_pay":
+        if sc_ev != "scenario_7_over_invoiced_dispute":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Thao tác 'Trả phần chênh lệch' chỉ áp dụng cho cảnh báo đòi vượt giá trị hóa đơn (Kịch bản #7).",
+            )
+        if not invoice_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Thiếu hóa đơn CFO liên kết.")
+        inv = (
+            db.query(SupplierInvoice)
+            .filter(SupplierInvoice.id == int(invoice_id), SupplierInvoice.merchant_id == merchant.id)
+            .first()
+        )
+        if inv is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hóa đơn CFO.")
+        if inv.status == "on_hold_verification":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Hóa đơn đang tạm giữ xác minh người nhận — không thể giải ngân phần tranh chấp cho tới khi xử lý xong cảnh báo giữ xác minh.",
+            )
+        if inv.status in ("duplicate_rejected", "cancelled"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Hóa đơn đã bị hủy/từ chối trùng — không thể giải ngân phần tranh chấp.",
+            )
+        newer_pending_holds = (
+            db.query(RiskEvent)
+            .filter(
+                RiskEvent.merchant_id == merchant.id,
+                RiskEvent.scenario == "b2b_impersonation",
+                RiskEvent.decision == "HOLD",
+                RiskEvent.owner_feedback == "pending",
+                RiskEvent.id > ev.id,
+            )
+            .all()
+        )
+        for h_ev in newer_pending_holds:
+            try:
+                h_ctx = json.loads(h_ev.context_json or "{}")
+            except ValueError:
+                h_ctx = {}
+            if h_ctx.get("invoice_id") == inv.id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Hóa đơn đang có cảnh báo tạm giữ mới hơn chưa xử lý — không thể giải ngân từ tranh chấp cũ.",
+                )
+        disp_val = float(getattr(inv, "disputed_amount", 0.0) or 0.0)
+        if disp_val <= 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không còn phần chênh lệch tranh chấp cần thanh toán.")
+        if inv.account_number:
+            red = (
+                db.query(RedLabelCandidate)
+                .filter(
+                    RedLabelCandidate.account_number == inv.account_number,
+                    RedLabelCandidate.status == "approved",
+                )
+                .first()
+            )
+            if red is not None:
+                write_audit_log(
+                    db,
+                    actor_email=user.email,
+                    actor_role=user.role,
+                    merchant_id=merchant.id,
+                    action="PAY_BLOCKED_RED_LABEL",
+                    resource="/api/v1/shield/vendor-action",
+                    status_code=403,
+                    detail=f"Chặn thanh toán phần tranh chấp vào STK {inv.account_number} dính Nhãn Đỏ.",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Chặn thanh toán khẩn cấp: STK {inv.account_number} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red.reason}).",
+                )
+        exec_scope = _resolve_risk_event_once(db, merchant, ev, "resolve_dispute_pay", ctx)
+        idem = f"shield-dispute-pay-{ev.id}-{inv.id}"
+        try:
+            reserve_idempotent_key(db, "once", exec_scope, 200)
+            ctx.setdefault("executed_actions", {})["resolve_dispute_pay"] = {"at": now_str}
+            ev.context_json = json.dumps(ctx, ensure_ascii=False)
+            inv.amount = round(float(inv.amount) + disp_val, 2)
+            inv.disputed_amount = 0.0
+            inv.status = "partial"
+            ev.owner_feedback = "resolved"
+            db.flush()
+            pay_res = pay_payable(
+                db,
+                merchant,
+                user,
+                inv.id,
+                idempotency_key=idem,
+                pay_amount=disp_val,
+                payment_channel=pay_ch,
+                allow_on_hold=False,
+            )
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Giao dịch cho sự kiện này đã được thực hiện trước đó. Vui lòng kiểm tra lại để tạo lượt thanh toán mới.",
+            )
+        except HTTPException:
+            db.rollback()
+            raise
+        msg = f"Đã xác nhận chứng từ bổ sung & thanh toán phần chênh lệch {disp_val:,.0f}đ cho {inv.supplier_name}."
+        write_audit_log(db, user.email, user.role, "RESOLVE_DISPUTE_PAY", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
+        resp = {
+            "ok": True,
+            "action": "resolve_dispute_pay",
+            "message": msg,
+            "receipt": _build_receipt(inv, pay_res),
+            "dashboard": pay_res["dashboard"],
+        }
+        save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+        return resp
 
     if payload.action == "confirm_new_obligation":
+        if sc_ev != "scenario_2_fuzzy_duplicate":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Thao tác 'Xác nhận đợt mới' chỉ áp dụng cho cảnh báo nghi trùng mờ (Kịch bản #2).",
+            )
         ev.owner_feedback = "false_positive"
+        if invoice_id:
+            sibling_evs = (
+                db.query(RiskEvent)
+                .filter(
+                    RiskEvent.merchant_id == merchant.id,
+                    RiskEvent.scenario == "b2b_impersonation",
+                    RiskEvent.owner_feedback == "pending",
+                    RiskEvent.id != ev.id,
+                )
+                .all()
+            )
+            for sib in sibling_evs:
+                try:
+                    sib_ctx = json.loads(sib.context_json or "{}")
+                except ValueError:
+                    sib_ctx = {}
+                if sib_ctx.get("invoice_id") == int(invoice_id) and sib_ctx.get("scenario_code") == "scenario_2_fuzzy_duplicate":
+                    sib.owner_feedback = "false_positive"
         db.commit()
         msg = "Đã xác nhận đây là đợt nhập hàng/nghĩa vụ mới (không phải trùng) và ghi nhận giảm báo nhầm."
         write_audit_log(db, user.email, user.role, "CONFIRM_NEW_OBLIGATION", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
-        return {"ok": True, "action": "confirm_new_obligation", "message": msg, "dashboard": get_cfo_dashboard(db, merchant)}
+        resp = {"ok": True, "action": "confirm_new_obligation", "message": msg, "dashboard": get_cfo_dashboard(db, merchant)}
+        save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+        return resp
 
-    # verify_and_pay (Scenario #3 partial, #6 verified bank switch, or resolved #5)
-    ev.owner_feedback = "false_positive" if ctx.get("scenario_code") == "scenario_6_valid_bank_switch" else "resolved"
+    # verify_and_pay (Scenario #3 partial, #6 verified bank switch, or explicitly verified #5)
+    if sc_ev == "red_label_blocked":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản nhận đã bị gắn Nhãn Đỏ toàn mạng MoMo, không thể xác minh để chuyển tiền.",
+        )
+    if sc_ev == "scenario_1_exact_duplicate_paid":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Hóa đơn trùng mã đã thanh toán — không thể xác minh để trả lại.",
+        )
+    if sc_ev == "scenario_7_over_invoiced_dispute":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Hóa đơn đang chênh lệch số tiền — hãy chọn 'Trả đúng phần xác nhận'.",
+        )
+    if sc_ev == "scenario_2_fuzzy_duplicate" and ev.owner_feedback != "false_positive":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Hóa đơn nghi trùng mờ — vui lòng xác nhận đợt mới hoặc hủy yêu cầu trùng trước.",
+        )
+
     dash = None
     receipt = None
     if invoice_id:
@@ -1097,37 +1967,87 @@ def resolve_vendor_risk_action(
         )
         if inv is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hóa đơn CFO liên kết.")
-        if inv.status == "on_hold_verification":
-            inv.status = "partial" if float(getattr(inv, "paid_amount", 0.0) or 0.0) > 0 else "pending"
-        if acct:
-            inv.account_number = acct
-        if holder:
-            inv.account_holder = holder.upper()
-        if ctx.get("bank_name"):
-            inv.bank_name = str(ctx.get("bank_name"))
-        db.flush()
-        rem = max(0.0, float(inv.amount) - float(getattr(inv, "paid_amount", 0.0) or 0.0))
-        pay_now = min(rem, req_amt) if req_amt > 0 else rem
-        idem = payload.idempotency_key or f"shield-verify-{ev.id}-{inv.id}-{round(pay_now)}"
-        pay_res = pay_payable(
-            db,
-            merchant,
-            user,
-            inv.id,
-            idempotency_key=idem,
-            pay_amount=pay_now,
-            payment_channel=pay_ch,
-        )
+        target_acct = acct or (inv.account_number or "").strip()
+        if target_acct:
+            red = (
+                db.query(RedLabelCandidate)
+                .filter(
+                    RedLabelCandidate.account_number == target_acct,
+                    RedLabelCandidate.status == "approved",
+                )
+                .first()
+            )
+            if red is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Chặn thanh toán khẩn cấp: STK {target_acct} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red.reason}).",
+                )
+        exec_scope = _resolve_risk_event_once(db, merchant, ev, "verify_and_pay", ctx)
+        try:
+            reserve_idempotent_key(db, "once", exec_scope, 200)
+            ctx.setdefault("executed_actions", {})["verify_and_pay"] = {"at": now_str}
+            ev.context_json = json.dumps(ctx, ensure_ascii=False)
+            ev.owner_feedback = "false_positive" if sc_ev == "scenario_6_valid_bank_switch" else "resolved"
+            if inv.status == "on_hold_verification":
+                inv.status = "partial" if float(getattr(inv, "paid_amount", 0.0) or 0.0) > 0 else "pending"
+            if acct:
+                inv.account_number = acct
+            if holder:
+                inv.account_holder = holder.upper()
+            if ctx.get("bank_name"):
+                inv.bank_name = str(ctx.get("bank_name"))
+            db.flush()
+            rem = max(0.0, float(inv.amount) - float(getattr(inv, "paid_amount", 0.0) or 0.0))
+            pay_now = min(rem, req_amt) if req_amt > 0 else rem
+            idem = f"shield-verify-{ev.id}-{inv.id}"
+            pay_res = pay_payable(
+                db,
+                merchant,
+                user,
+                inv.id,
+                idempotency_key=idem,
+                pay_amount=pay_now,
+                payment_channel=pay_ch,
+                allow_on_hold=True,
+            )
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Giao dịch cho sự kiện này đã được thực hiện trước đó. Vui lòng kiểm tra lại để tạo lượt thanh toán mới.",
+            )
+        except HTTPException:
+            db.rollback()
+            raise
         dash = pay_res["dashboard"]
         receipt = _build_receipt(inv, pay_res)
         msg = f"Đã xác minh & thanh toán {pay_now:,.0f}đ cho {inv.supplier_name} (cập nhật hồ sơ & sổ CFO)!"
     else:
+        if acct:
+            red = (
+                db.query(RedLabelCandidate)
+                .filter(RedLabelCandidate.account_number == acct, RedLabelCandidate.status == "approved")
+                .first()
+            )
+            if red is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Chặn khẩn cấp: STK {acct} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red.reason}).",
+                )
+        ev.owner_feedback = "false_positive" if sc_ev == "scenario_6_valid_bank_switch" else "resolved"
+        if acct:
+            ctx["verified_trusted_profile"] = True
+            ev.context_json = json.dumps(ctx, ensure_ascii=False)
+            msg = f"Đã xác minh hợp lệ và lưu STK {acct} vào Hồ sơ NCC quen (chưa phát sinh chuyển tiền do chưa gắn hóa đơn)."
+        else:
+            msg = "Đã đóng cảnh báo xác minh (không có số tài khoản để lưu hồ sơ)."
         db.commit()
         dash = get_cfo_dashboard(db, merchant)
-        msg = f"Đã xác minh hợp lệ và cập nhật STK {acct} vào Hồ sơ NCC quen."
 
     write_audit_log(db, user.email, user.role, "VERIFY_AND_PAY_B2B", "/api/v1/shield/vendor-action", 200, merchant.id, msg)
-    return {"ok": True, "action": "verify_and_pay", "message": msg, "receipt": receipt, "dashboard": dash}
+    resp = {"ok": True, "action": "verify_and_pay", "message": msg, "receipt": receipt, "dashboard": dash}
+    save_idempotent_response(db, payload.idempotency_key, action_scope, 200, resp)
+    return resp
 
 
 # ==============================================================================
@@ -1154,6 +2074,8 @@ def evaluate_and_record_refund(
     shift_name: str = "Ca tối",
     device_id: str = "POS_CHINH_01",
     entry_time: Optional[str] = None,
+    idempotency_key: str = "",
+    idempotency_scope: str = "",
 ) -> Dict[str, Any]:
     cur_date = get_settings().today
     today_iso = cur_date.isoformat()
@@ -1207,6 +2129,30 @@ def evaluate_and_record_refund(
         if orig is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy đơn hàng gốc để hoàn.")
 
+    clean_dest = dest_account_number.strip()
+    if refund_channel != "cash" and not clean_dest:
+        if not (orig is not None and orig.channel != "cash" and orig.account_number):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Hoàn tiền điện tử (MoMo QR / Chuyển khoản) bắt buộc phải có số tài khoản hoặc ví nhận hợp lệ.",
+            )
+
+    if idempotency_key and idempotency_scope:
+        try:
+            reserve_idempotent_key(db, idempotency_key, idempotency_scope, 200)
+        except IntegrityError:
+            db.rollback()
+            for _ in range(3):
+                db.expire_all()
+                cached = lookup_idempotent_response(db, idempotency_key, idempotency_scope)
+                if cached is not None and isinstance(cached.get("body"), dict) and "ok" in cached["body"]:
+                    return {"_idempotent_replay": cached["body"]}
+                time.sleep(0.02)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Yêu cầu hoàn tiền với khóa chống lặp này đang được xử lý.",
+            )
+
     # Cumulative already-refunded across entire order lifecycle (#8 & #10)
     already_refunded_on_order = 0.0
     prior_order_refund_cnt = 0
@@ -1246,7 +2192,6 @@ def evaluate_and_record_refund(
     same_dest_cnt = 0.0
     shift_refund_sum = amount
 
-    clean_dest = dest_account_number.strip()
     for r in recent_refunds:
         if r.entry_date == today_iso:
             if abs(_minutes_of_day(r.entry_time) - cur_min) <= 60:
@@ -1283,6 +2228,9 @@ def evaluate_and_record_refund(
             elif orig.account_number and (not clean_dest or clean_dest != orig.account_number.strip()):
                 mule_trap_hit = True
                 dest_matches_source = 0.0
+        elif refund_channel != "cash":
+            # Cash original order being refunded digitally requires owner review
+            dest_matches_source = 0.5
     else:
         dest_matches_source = 0.0 if clean_dest or refund_channel != "cash" else 0.5
 
@@ -1297,35 +2245,58 @@ def evaluate_and_record_refund(
         "is_unusual_device": 1.0 if device_id.strip() != "POS_CHINH_01" else 0.0,
     }
 
-    # Layer 1 Deterministic Order-Lifecycle Rules (#8 + Mule-Trap + Orphan)
+    # Layer 1 Deterministic Order-Lifecycle Rules (Red Label + #8 + Mule-Trap + Orphan)
+    red_dest = (
+        db.query(RedLabelCandidate)
+        .filter(RedLabelCandidate.account_number == clean_dest, RedLabelCandidate.status == "approved")
+        .first()
+        if clean_dest
+        else None
+    )
     l1_reasons: List[str] = []
     scenario_code = "refund_valid"
+    if red_dest is not None:
+        scenario_code = "red_label_blocked"
+        l1_reasons.append(
+            f"Chặn hoàn tiền khẩn cấp: STK {clean_dest} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red_dest.reason})."
+        )
     if mule_trap_hit:
-        scenario_code = "mule_trap_wrong_dest"
+        if scenario_code == "refund_valid":
+            scenario_code = "mule_trap_wrong_dest"
         src_desc = orig.account_number if (orig and orig.account_number) else "QR MoMo khách hàng"
         l1_reasons.append(
             f"Chặn bẫy hoàn sai nguồn: Đơn gốc thu qua {orig.channel} ({src_desc}), "
             f"nhưng yêu cầu hoàn ra {refund_channel} ({clean_dest or 'Tiền mặt'})."
         )
     if orig is not None and amount > remaining_refundable + 1.0:
-        scenario_code = "scenario_8_refund_exceeds_remaining"
+        if scenario_code != "red_label_blocked":
+            scenario_code = "scenario_8_refund_exceeds_remaining"
         l1_reasons.append(
             f"KỊCH BẢN #8 — VƯỢT SỐ CÒN ĐƯỢC HOÀN: Đơn #{orig.id} trị giá {float(orig.amount):,.0f}đ "
             f"(đã hoàn trước đó {already_refunded_on_order:,.0f}đ, chỉ còn tối đa {remaining_refundable:,.0f}đ) — chặn yêu cầu hoàn {amount:,.0f}đ!"
         )
     if orig is None:
-        scenario_code = "orphan_refund"
+        if scenario_code != "red_label_blocked":
+            scenario_code = "orphan_refund"
         l1_reasons.append("Lệnh hoàn tiền KHÔNG gắn mã đơn gốc đối chiếu.")
 
     # Layer 2 Tabular ML + Exact TreeSHAP
     ml_res = score_refund_features(features)
     ml_score = float(ml_res["ml_score"])
 
-    if l1_reasons:
+    if red_dest is not None:
+        decision = "HOLD"
+        final_score = 100.0
+        layer = "rule_l1"
+    elif l1_reasons:
         decision = "HOLD"
         final_score = max(92.0, ml_score)
         layer = "hybrid" if ml_score >= 45.0 else "rule_l1"
-    elif ml_score >= 75.0 or (smurf_cnt >= 3.0 and prior_order_refund_cnt == 0):
+    elif (
+        ml_score >= 75.0
+        or (smurf_cnt >= 3.0 and prior_order_refund_cnt == 0)
+        or (smurf_cnt >= 2.0 and (features["is_unusual_device"] >= 1.0 or ml_score >= 50.0))
+    ):
         decision = "HOLD"
         final_score = max(78.0, ml_score)
         layer = "ml_l2"
@@ -1336,11 +2307,20 @@ def evaluate_and_record_refund(
         layer = "ml_l2"
         scenario_code = "scenario_9_suspicious_sequence"
     else:
-        decision = "ALLOW"
-        final_score = ml_score
-        layer = "ml_l2"
-        if orig is not None and (prior_order_refund_cnt > 0 or amount < float(orig.amount) - 1.0):
-            scenario_code = "scenario_10_valid_partial_refund"
+        if orig is not None and orig.channel == "cash" and refund_channel != "cash":
+            decision = "CAUTION"
+            final_score = max(52.0, ml_score)
+            layer = "hybrid"
+            scenario_code = "cash_to_digital_refund_review"
+            l1_reasons.append(
+                f"Đơn gốc #{orig.id} thu tiền mặt nhưng hoàn điện tử qua {refund_channel} ({clean_dest}) — chuyển Chủ quán đối chiếu."
+            )
+        else:
+            decision = "ALLOW"
+            final_score = ml_score
+            layer = "ml_l2"
+            if orig is not None and (prior_order_refund_cnt > 0 or amount < float(orig.amount) - 1.0):
+                scenario_code = "scenario_10_valid_partial_refund"
 
     reasons_out: List[str] = list(l1_reasons)
     for item in ml_res["top_treeshap"]:
@@ -1351,10 +2331,26 @@ def evaluate_and_record_refund(
     created_refund_id: Optional[int] = None
     if not blocked:
         if refund_channel != "cash":
-            if float(merchant.wallet_balance) < amount:
+            holding_escrow = float(
+                db.query(func.coalesce(func.sum(CustomerDeposit.amount), 0.0))
+                .filter(CustomerDeposit.merchant_id == merchant.id, CustomerDeposit.status == "holding")
+                .scalar()
+                or 0.0
+            )
+            escrow = max(float(merchant.escrow_deposit_balance or 0.0), holding_escrow)
+            spendable_wallet = max(0.0, float(merchant.wallet_balance) - escrow)
+            if spendable_wallet < amount:
+                db.rollback()
+                if escrow > 0 and float(merchant.wallet_balance) >= amount:
+                    detail_msg = (
+                        f"Không thể chi lạm vào {escrow:,.0f}đ tiền cọc khách đang khóa cứng! "
+                        f"Số dư khả dụng chỉ còn {spendable_wallet:,.0f}đ."
+                    )
+                else:
+                    detail_msg = f"Số dư Ví khả dụng ({spendable_wallet:,.0f}đ) không đủ để thực hiện hoàn tiền."
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Số dư Ví không đủ để thực hiện hoàn tiền.",
+                    detail=detail_msg,
                 )
             merchant.wallet_balance = float(merchant.wallet_balance) - amount
         ref_entry = LedgerEntry(
@@ -1388,8 +2384,12 @@ def evaluate_and_record_refund(
         title = f"CHẶN HOÀN {amount:,.0f}đ ({shift_name})"
         summary = l1_reasons[0] if l1_reasons else "Kịch bản #9: XGBoost + TreeSHAP phát hiện chuỗi hoàn gần 500k bất thường."
     elif decision == "CAUTION":
-        title = f"KỊCH BẢN #9 — CHUỖI HOÀN ĐÁNG NGHI {amount:,.0f}đ (Chờ Chủ duyệt)"
-        summary = "Cho ghi nhận tạm nhưng đưa vào hàng đợi Chủ quán kiểm tra dấu hiệu chuỗi hoàn bất thường."
+        if scenario_code == "cash_to_digital_refund_review":
+            title = f"ĐỔI KÊNH HOÀN TIỀN MẶT → ĐIỆN TỬ {amount:,.0f}đ (Chờ Chủ duyệt)"
+            summary = "Đơn gốc thu tiền mặt nhưng hoàn qua tài khoản — cho ghi nhận nhưng yêu cầu Chủ quán đối chiếu."
+        else:
+            title = f"KỊCH BẢN #9 — CHUỖI HOÀN ĐÁNG NGHI {amount:,.0f}đ (Chờ Chủ duyệt)"
+            summary = "Cho ghi nhận tạm nhưng đưa vào hàng đợi Chủ quán kiểm tra dấu hiệu chuỗi hoàn bất thường."
     elif scenario_code == "scenario_10_valid_partial_refund":
         title = f"KỊCH BẢN #10 — HOÀN 1 PHẦN HỢP LỆ {amount:,.0f}đ (Đơn #{orig.id})"
         summary = f"Tổng hoàn lũy kế {total_after_refund:,.0f}đ / {float(orig.amount):,.0f}đ — đúng nguồn khách, không chặn oan."
@@ -1495,7 +2495,7 @@ def scan_scam_message(
 
     has_apk = ".apk" in text_low
     has_remote = any(k in text_low for k in REMOTE_CONTROL_KEYWORDS)
-    has_sensitive = any(k in text_low for k in SENSITIVE_ASK_KEYWORDS)
+    has_sensitive = _detect_sensitive_data_request(text_low)
     urgency_hits = [k for k in URGENCY_KEYWORDS if k in text_low]
 
     official_domain_hit = False
@@ -1662,6 +2662,11 @@ def submit_risk_feedback(
                         updated_at=now_str,
                     )
                 )
+            elif cand.status == "rejected":
+                cand.status = "pending"
+                cand.risk_score = max(float(cand.risk_score), float(ev.risk_score))
+                cand.reason = f"Chủ quán {merchant.name} báo cáo lại: {ev.title}"
+                cand.updated_at = now_str
 
     db.commit()
     db.refresh(ev)
@@ -1689,6 +2694,31 @@ def toggle_refund_lock(
 
 
 def get_safety_overview(db: Session, merchant: Merchant) -> Dict[str, Any]:
+    b2b_events = (
+        db.query(RiskEvent)
+        .filter(RiskEvent.merchant_id == merchant.id, RiskEvent.scenario == "b2b_impersonation")
+        .order_by(RiskEvent.id.desc())
+        .all()
+    )
+    held_event_by_inv: Dict[int, Dict[str, Any]] = {}
+    dispute_event_by_inv: Dict[int, int] = {}
+    for ev in b2b_events:
+        ser = _serialize_risk_event(ev)
+        ctx = ser.get("context") or {}
+        inv_id = ctx.get("invoice_id")
+        if not inv_id:
+            continue
+        inv_id_int = int(inv_id)
+        sc_ev = ctx.get("scenario_code") or ""
+        if (
+            inv_id_int not in held_event_by_inv
+            and ser["decision"] in ("HOLD", "CAUTION")
+            and ser["owner_feedback"] in ("pending", "confirmed_fraud")
+        ):
+            held_event_by_inv[inv_id_int] = ser
+        if inv_id_int not in dispute_event_by_inv and sc_ev == "scenario_7_over_invoiced_dispute":
+            dispute_event_by_inv[inv_id_int] = int(ev.id)
+
     invoices = (
         db.query(SupplierInvoice)
         .filter(SupplierInvoice.merchant_id == merchant.id)
@@ -1697,6 +2727,7 @@ def get_safety_overview(db: Session, merchant: Merchant) -> Dict[str, Any]:
     )
     active_invoices = []
     paid_invoices = []
+    disputed_invoices = []
     on_hold_total = 0.0
     disputed_total = 0.0
     for i in invoices:
@@ -1712,17 +2743,21 @@ def get_safety_overview(db: Session, merchant: Merchant) -> Dict[str, Any]:
             "remaining_amount": rem_amt,
             "disputed_amount": disp_amt,
             "due_date": i.due_date,
-            "billing_period": getattr(i, "billing_period", "") or i.due_date[:7],
+            "billing_period": (getattr(i, "billing_period", "") or "").strip(),
             "account_number": i.account_number,
             "account_holder": i.account_holder,
             "bank_name": i.bank_name,
             "status": i.status,
             "paid_date": i.paid_date,
             "tax_doc_status": getattr(i, "tax_doc_status", "pending_doc"),
+            "held_event": held_event_by_inv.get(i.id) if i.status == "on_hold_verification" else None,
+            "dispute_event_id": dispute_event_by_inv.get(i.id),
         }
+        if disp_amt > 0 and i.status not in ("duplicate_rejected", "cancelled"):
+            disputed_total += disp_amt
+            disputed_invoices.append(row)
         if i.status in ACTIVE_PAYABLE_STATUSES and rem_amt > 0:
             active_invoices.append(row)
-            disputed_total += disp_amt
             if i.status == "on_hold_verification":
                 on_hold_total += rem_amt
         elif i.status == "paid":
@@ -1749,28 +2784,30 @@ def get_safety_overview(db: Session, merchant: Merchant) -> Dict[str, Any]:
         }
         for r in verified_rows
     ]
-    events = (
+    all_merchant_events = (
         db.query(RiskEvent)
         .filter(RiskEvent.merchant_id == merchant.id)
         .order_by(RiskEvent.id.desc())
-        .limit(20)
         .all()
     )
-    events_out = [_serialize_risk_event(e) for e in events]
+    events_out = [_serialize_risk_event(e) for e in all_merchant_events[:20]]
 
     avoided_by_invoice: Dict[int, float] = {}
     fp_cnt = 0
     confirmed_cnt = 0
-    for e in events_out:
-        ctx = e.get("context") or {}
-        if e["owner_feedback"] != "false_positive" and (e["decision"] == "HOLD" or e["owner_feedback"] == "confirmed_fraud"):
+    for ev_row in all_merchant_events:
+        if ev_row.owner_feedback != "false_positive" and (ev_row.decision == "HOLD" or ev_row.owner_feedback == "confirmed_fraud"):
+            try:
+                ctx = json.loads(ev_row.context_json or "{}")
+            except ValueError:
+                ctx = {}
             prior = ctx.get("matched_prior_invoice") or {}
             invoice_id = prior.get("invoice_id") or ctx.get("invoice_id")
             if invoice_id:
                 avoided_by_invoice[invoice_id] = max(avoided_by_invoice.get(invoice_id, 0.0), float(ctx.get("avoided_duplicate_amount") or 0.0))
-        if e["owner_feedback"] == "false_positive":
+        if ev_row.owner_feedback == "false_positive":
             fp_cnt += 1
-        elif e["owner_feedback"] == "confirmed_fraud":
+        elif ev_row.owner_feedback == "confirmed_fraud":
             confirmed_cnt += 1
 
     approved_red_cnt = db.query(RedLabelCandidate).filter(RedLabelCandidate.status == "approved").count()
@@ -1781,6 +2818,7 @@ def get_safety_overview(db: Session, merchant: Merchant) -> Dict[str, Any]:
         "merchant": {"id": merchant.id, "name": merchant.name, "refund_lock": bool(merchant.refund_lock)},
         "pending_invoices": active_invoices,
         "paid_invoices": paid_invoices,
+        "disputed_invoices": disputed_invoices,
         "vendor_memory": vendor_memory,
         "impact_kpis": {
             "avoided_duplicate_amount": sum(avoided_by_invoice.values()),

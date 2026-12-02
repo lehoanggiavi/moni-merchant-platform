@@ -347,7 +347,7 @@ function renderRiskStreamSlot(ov) {
         <div>
           <h3 class="card-h">Luồng Sự kiện Chấm điểm &amp; Xử lý Rủi ro Toàn mạng</h3>
           <div class="muted-sm" style="margin:2px 0 0">
-            Tổng: <strong>${k.total_risk_events || 0}</strong> · Đang HOLD: <strong style="color:var(--danger)">${k.hold_events_count || 0}</strong> · CAUTION: <strong>${k.caution_events_count || 0}</strong> · Xác nhận lừa đảo: <strong>${k.confirmed_fraud_feedback || 0}</strong>
+            Tổng: <strong>${k.total_risk_events || 0}</strong> · Đang HOLD: <strong style="color:var(--danger)">${k.active_hold_events_count ?? k.hold_events_count ?? 0}</strong> (lũy kế ${k.hold_events_count || 0}) · CAUTION: <strong>${k.caution_events_count || 0}</strong> · Xác nhận lừa đảo: <strong>${k.confirmed_fraud_feedback || 0}</strong>
           </div>
         </div>
         <button class="btn-outline-sm" type="button" onclick="refreshAdminNow(false)">↻ Quét lại ngay</button>

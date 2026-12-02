@@ -9,7 +9,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
-from backend.models.entities import Merchant, RedLabelCandidate, RiskEvent, User
+from backend.models.entities import Merchant, RedLabelCandidate, RiskEvent, SupplierInvoice, User
 from backend.services.audit_service import write_audit_log
 from backend.services.cfo_service import get_industry_profile
 from backend.services.safety_service import _serialize_risk_event, get_refund_ml_bundle
@@ -94,6 +94,7 @@ def get_admin_overview(db: Session) -> Dict[str, Any]:
 
     risk_events = db.query(RiskEvent).all()
     hold_cnt = sum(1 for e in risk_events if e.decision == "HOLD")
+    active_hold_cnt = sum(1 for e in risk_events if e.decision == "HOLD" and e.owner_feedback == "pending")
     caution_cnt = sum(1 for e in risk_events if e.decision == "CAUTION")
     pending_cnt = sum(1 for e in risk_events if e.owner_feedback == "pending")
     fp_cnt = sum(1 for e in risk_events if e.owner_feedback == "false_positive")
@@ -112,6 +113,7 @@ def get_admin_overview(db: Session) -> Dict[str, Any]:
             "approved_red_labels": approved_red,
             "total_risk_events": len(risk_events),
             "hold_events_count": hold_cnt,
+            "active_hold_events_count": active_hold_cnt,
             "caution_events_count": caution_cnt,
             "pending_events_count": pending_cnt,
             "confirmed_fraud_feedback": confirmed_cnt,
@@ -146,6 +148,66 @@ def decide_red_label(db: Session, user: User, candidate_id: int, decision: str) 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hồ sơ Nhãn Đỏ.")
     cand.status = "approved" if decision == "approve" else "rejected"
     cand.updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+    if cand.status == "approved" and cand.account_number:
+        affected_invoices = (
+            db.query(SupplierInvoice)
+            .filter(
+                SupplierInvoice.account_number == cand.account_number,
+                SupplierInvoice.status.in_(("pending", "partial")),
+            )
+            .all()
+        )
+        for inv in affected_invoices:
+            inv.status = "on_hold_verification"
+            existing_evs = (
+                db.query(RiskEvent)
+                .filter(
+                    RiskEvent.merchant_id == inv.merchant_id,
+                    RiskEvent.scenario == "b2b_impersonation",
+                    RiskEvent.owner_feedback == "pending",
+                )
+                .all()
+            )
+            already_flagged = False
+            for ev in existing_evs:
+                try:
+                    ctx = json.loads(ev.context_json or "{}")
+                except ValueError:
+                    ctx = {}
+                if ctx.get("invoice_id") == inv.id and ctx.get("scenario_code") == "red_label_blocked":
+                    already_flagged = True
+                    break
+            if not already_flagged:
+                msg = f"STK {cand.account_number} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({cand.reason})."
+                db.add(
+                    RiskEvent(
+                        merchant_id=inv.merchant_id,
+                        scenario="b2b_impersonation",
+                        decision="HOLD",
+                        risk_score=100.0,
+                        layer_triggered="rule_l1",
+                        title=f"Chặn tài khoản cảnh báo lừa đảo: {cand.account_number}",
+                        summary=f"Khoản phải trả cho {inv.supplier_name} ({float(inv.amount):,.0f}đ) trỏ tới STK bị chặn toàn mạng.",
+                        reasons_json=json.dumps([msg], ensure_ascii=False),
+                        context_json=json.dumps(
+                            {
+                                "scenario_code": "red_label_blocked",
+                                "invoice_id": inv.id,
+                                "invoice_code": inv.invoice_code,
+                                "supplier_name": inv.supplier_name,
+                                "account_number": inv.account_number,
+                                "account_holder": inv.account_holder,
+                                "bank_name": inv.bank_name,
+                                "amount": float(inv.amount),
+                                "blind_spot_alert": False,
+                            },
+                            ensure_ascii=False,
+                        ),
+                        created_by_user_id=user.id,
+                    )
+                )
+
     db.commit()
 
     msg = (

@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
+from backend.core.idempotency import lookup_idempotent_response, save_idempotent_response
 from backend.models.entities import LedgerEntry, Merchant, RiskEvent, User
 from backend.schemas.staff import StaffRefundCreateRequest, StaffSaleCreateRequest
 from backend.services.audit_service import write_audit_log
@@ -180,8 +181,20 @@ def record_staff_sale(db: Session, user: User, payload: StaffSaleCreateRequest) 
     return {"ok": True, "order_id": entry.id, "message": msg, "shift": get_staff_shift(db, user)}
 
 
-def submit_staff_refund(db: Session, user: User, payload: StaffRefundCreateRequest) -> Dict[str, Any]:
+def submit_staff_refund(
+    db: Session,
+    user: User,
+    payload: StaffRefundCreateRequest,
+    idempotency_key: str = "",
+) -> Dict[str, Any]:
     merchant = _get_staff_merchant(db, user)
+    idem_key = idempotency_key.strip() if isinstance(idempotency_key, str) else ""
+    scope = f"staff_refund:{merchant.id}"
+    if idem_key:
+        cached = lookup_idempotent_response(db, idem_key, scope)
+        if cached is not None and isinstance(cached.get("body"), dict) and "ok" in cached["body"]:
+            return cached["body"]
+
     res = evaluate_and_record_refund(
         db=db,
         merchant=merchant,
@@ -195,5 +208,13 @@ def submit_staff_refund(db: Session, user: User, payload: StaffRefundCreateReque
         shift_name=payload.shift_name,
         device_id=payload.device_id,
         entry_time=payload.entry_time,
+        idempotency_key=idem_key,
+        idempotency_scope=scope,
     )
-    return {**res, "shift": get_staff_shift(db, user)}
+    if "_idempotent_replay" in res:
+        return res["_idempotent_replay"]
+
+    full_resp = {**res, "shift": get_staff_shift(db, user)}
+    if idem_key:
+        save_idempotent_response(db, idem_key, scope, 200, full_resp)
+    return full_resp

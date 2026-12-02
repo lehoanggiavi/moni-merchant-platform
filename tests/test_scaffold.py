@@ -133,7 +133,7 @@ class ScaffoldTestCase(unittest.TestCase):
         from backend.api.v1.cfo import cfo_status
         from backend.api.v1.copilot import copilot_status
         from backend.api.v1.staff import staff_status
-        from backend.api.v1.tax_2026 import get_tax_summary, save_tax_filing
+        from backend.api.v1.tax_2026 import read_tax_summary, save_tax_filing, tax_status
         from backend.core.database import SessionLocal
         from backend.core.security import get_current_user, require_roles
         from backend.models.entities import User
@@ -177,11 +177,14 @@ class ScaffoldTestCase(unittest.TestCase):
             self.assertIn("risk_events", adm_ov)
             self.assertIn("ml_benchmark", adm_ov)
 
-            # Remaining skeleton stubs raise 501 Not Implemented
-            for fn, usr in ((get_tax_summary, owner_u), (save_tax_filing, owner_u)):
-                with self.assertRaises(HTTPException) as stub_err:
-                    fn(user=usr)
-                self.assertEqual(stub_err.exception.status_code, 501)
+            # Tax 2026 module is now ready with live summary & 01/CNKD draft filing
+            self.assertEqual(tax_status(user=owner_u).state, "ready")
+            tax_sum = read_tax_summary(user=owner_u, db=db)
+            self.assertIn("annualized_revenue_est", tax_sum)
+            self.assertIn("threshold", tax_sum)
+            tax_draft = save_tax_filing(payload=None, user=owner_u, db=db)
+            self.assertTrue(tax_draft["ok"])
+            self.assertEqual(tax_draft["filing"]["form_code"], "01/CNKD")
         finally:
             db.close()
 

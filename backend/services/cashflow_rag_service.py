@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from backend.core.config import get_settings
 from backend.core.security import mask_pii
 from backend.models.entities import LedgerEntry, Merchant, SupplierInvoice, TttTransfer, User
-from backend.models.sono import SnDebt, SnRelationship
 from backend.schemas.cfo import CashflowRagRequest
 from backend.services.audit_service import write_audit_log
 from backend.services.cfo_service import (
@@ -142,19 +141,6 @@ def _build_static_cashflow_kb() -> List[CashflowChunk]:
             keywords=("nganh", "coc", "escrow", "cod", "vo ket", "doi soat"),
         ),
         CashflowChunk(
-            chunk_id="kb_sono_two_way",
-            source_type="policy_kb",
-            title="Liên thông Sổ Nợ Hai Phía vào Dòng tiền",
-            text=(
-                "Trong hệ thống Sổ Nợ Hai Phía, chỉ các khoản nợ khách đã bấm xác nhận (confirmed_locked hoặc partially_paid) "
-                "mới được xem là công nợ đáng tin cậy để đưa vào kế hoạch thu hồi dòng tiền. "
-                "Các dòng nợ một phía (one_sided), chờ khách xác nhận (pending_confirm) hoặc đang báo sai (disputed) "
-                "chưa được tính vào tiền nhàn rỗi hay dự báo thu chắc chắn. "
-                "Khi khách trả nợ qua MoMo QR, giao dịch ghi category='debt_collection' và không tính trùng vào doanh thu bán mới."
-            ),
-            keywords=("so no", "hai phia", "xac nhan", "tranh chap", "ban chiu", "thu no"),
-        ),
-        CashflowChunk(
             chunk_id="kb_tax_cashflow",
             source_type="policy_kb",
             title="Quy tắc chi trả & Thuế Hộ kinh doanh 2026 liên quan Dòng tiền",
@@ -278,7 +264,7 @@ def _build_dynamic_merchant_chunks(db: Session, merchant: Merchant, dash: Dict[s
             )
         )
 
-    # 4. Customer Debts (Partner CustomerDebt + Two-sided Sổ Nợ SnDebt)
+    # 4. Customer Debts (CustomerDebt)
     unpaid_debts = [d for d in dash.get("customer_debts", []) if d["status"] == "unpaid"]
     if unpaid_debts:
         d_lines = [
@@ -299,49 +285,6 @@ def _build_dynamic_merchant_chunks(db: Session, merchant: Merchant, dash: Dict[s
                 keywords=("cong no", "khach no", "phai thu", "thu no", "mua chiu"),
             )
         )
-
-    try:
-        sn_rows = (
-            db.query(SnDebt, SnRelationship)
-            .join(SnRelationship, SnDebt.relationship_id == SnRelationship.id)
-            .filter(
-                SnRelationship.merchant_id == merchant.id,
-                SnDebt.status.in_(("one_sided", "pending_confirm", "disputed", "confirmed_locked", "partially_paid")),
-            )
-            .all()
-        )
-        if sn_rows:
-            confirmed_total = 0
-            unconfirmed_total = 0
-            sn_lines: List[str] = []
-            for sd, rel in sn_rows[:12]:
-                rem = max(0, int(sd.amount) - int(sd.paid))
-                if sd.status in ("confirmed_locked", "partially_paid"):
-                    confirmed_total += rem
-                    tag = "Đã xác nhận 2 phía (tin cậy)"
-                else:
-                    unconfirmed_total += rem
-                    tag = f"Chưa chốt ({sd.status}) — KHÔNG tính vào dòng tiền chắc chắn"
-                code = f"Sổ khách #{rel.id}"
-                pseudonyms[code] = rel.merchant_alias
-                sn_lines.append(
-                    f"- {code}: còn {rem:,.0f}đ / {sd.amount:,.0f}đ | Trạng thái: {tag} | Hạn: {sd.due_date or 'Chưa hẹn'}."
-                )
-            header = (
-                f"Sổ Nợ Hai Phía (SnDebt): Tổng đã xác nhận hai bên = {confirmed_total:,.0f}đ; "
-                f"Chưa xác nhận / đang tranh chấp = {unconfirmed_total:,.0f}đ."
-            )
-            chunks.append(
-                CashflowChunk(
-                    chunk_id="merchant_sono_two_way",
-                    source_type="sono_debt",
-                    title="Công nợ từ Sổ Nợ Hai Phía (Phân tách Đã khớp vs Chờ xác nhận)",
-                    text=mask_pii(header + "\n" + "\n".join(sn_lines)),
-                    keywords=("so no", "hai phia", "xac nhan", "khach no", "thu no", "tranh chap"),
-                )
-            )
-    except Exception:
-        pass
 
     # 5. Industry Special Buckets: Deposits & COD Batches
     holding_deps = [dp for dp in dash.get("customer_deposits", []) if dp["status"] == "holding"]

@@ -1,12 +1,19 @@
-"""Tax 2026 skeleton router (Step #5 to implement)."""
+"""Tax 2026 Compliance Router (ND 68 & ND 141/2026, TT 18/2026 & 01/CNKD)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
 
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from backend.core.database import get_db
 from backend.core.security import require_roles
-from backend.schemas.common import ModuleStatusItem, StubFeatureResponse
+from backend.schemas.common import ModuleStatusItem
+from backend.schemas.tax import TaxFilingCreateRequest
+from backend.services.cfo_service import get_owner_merchant
+from backend.services.tax_service import create_tax_filing_draft, get_tax_summary
 
-router = APIRouter(prefix="/tax", tags=["6. Tax 2026 Compliance (Skeleton)"])
+router = APIRouter(prefix="/tax", tags=["6. Tax 2026 Compliance (Ready)"])
 
 
 @router.get("/status", response_model=ModuleStatusItem)
@@ -14,24 +21,24 @@ def tax_status(user=Depends(require_roles("owner"))) -> ModuleStatusItem:
     return ModuleStatusItem(
         module="tax_2026",
         title="Sổ Thuế Sạch 2026 (NĐ 68 & NĐ 141/2026, TT 18/2026)",
-        state="skeleton",
+        state="ready",
         allowed_roles=["owner"],
         next_endpoints=["GET /api/v1/tax/summary", "POST /api/v1/tax/filings"],
-        notes=f"Đã xác thực Chủ quán ({user.email}). Sẵn sàng đọc ngưỡng 1 tỷ từ config/tax_2026.json.",
+        notes=f"Đã sẵn sàng cho Chủ quán ({user.email}). Tự động bóc tách ngưỡng 1 tỷ, chứng từ >=5tr và nháp 01/CNKD.",
     )
 
 
-@router.get("/summary", response_model=StubFeatureResponse)
-def get_tax_summary(user=Depends(require_roles("owner"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng bóc tách Sổ Thuế 2026 đang chờ triển khai.",
-    )
+@router.get("/summary")
+def read_tax_summary(user=Depends(require_roles("owner")), db: Session = Depends(get_db)):
+    merchant = get_owner_merchant(db, user)
+    return get_tax_summary(db, merchant)
 
 
-@router.post("/filings", response_model=StubFeatureResponse)
-def save_tax_filing(user=Depends(require_roles("owner"))):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Chức năng lưu nháp tờ khai 01/CNKD đang chờ triển khai.",
-    )
+@router.post("/filings")
+def save_tax_filing(
+    payload: Optional[TaxFilingCreateRequest] = None,
+    user=Depends(require_roles("owner")),
+    db: Session = Depends(get_db),
+):
+    merchant = get_owner_merchant(db, user)
+    return create_tax_filing_draft(db, merchant, user, payload)

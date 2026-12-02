@@ -33,7 +33,6 @@ def reconfigure_database(db_url: str) -> None:
 def init_database() -> None:
     """Create all declared tables and apply safe column additions for existing SQLite DBs."""
     from backend.models import entities  # noqa: F401
-    from backend.models import sono  # noqa: F401  (bảng sn_* của Sổ Nợ hai phía)
 
     Base.metadata.create_all(bind=engine)
     if str(engine.url).startswith("sqlite"):
@@ -51,7 +50,6 @@ def init_database() -> None:
             ("ledger_entries", "invoice_id", "INTEGER"),
             ("ledger_entries", "refund_reason", "VARCHAR(200) NOT NULL DEFAULT ''"),
             ("ledger_entries", "tax_doc_status", "VARCHAR(32) NOT NULL DEFAULT 'ready'"),
-            ("sn_debts", "dispute_proposed_amount", "INTEGER"),
         )
         with engine.begin() as conn:
             for tbl, col, ddl in migrations:

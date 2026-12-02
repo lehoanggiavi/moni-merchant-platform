@@ -34,7 +34,6 @@ class CashflowRagTestCase(unittest.TestCase):
 
         import backend.core.database as db_mod
         from backend.services.bootstrap_service import ensure_dev_seed
-        from backend.services.sono.seed import ensure_sono_seed
 
         cls.db_mod = db_mod
         db_mod.reconfigure_database(f"sqlite:///{db_file.as_posix()}")
@@ -42,7 +41,6 @@ class CashflowRagTestCase(unittest.TestCase):
         db = db_mod.SessionLocal()
         try:
             ensure_dev_seed(db)
-            ensure_sono_seed(db)
         finally:
             db.close()
 
@@ -59,7 +57,7 @@ class CashflowRagTestCase(unittest.TestCase):
         return u
 
     def _clear_gemini_env(self) -> dict:
-        keys = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "SONO_LLM_API_KEY", "DASHSCOPE_API_KEY", "QWEN_API_KEY", "OPENAI_API_KEY")
+        keys = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "DASHSCOPE_API_KEY", "QWEN_API_KEY", "OPENAI_API_KEY")
         backup = {k: os.environ.get(k) for k in keys}
         for k in keys:
             os.environ.pop(k, None)
@@ -72,70 +70,26 @@ class CashflowRagTestCase(unittest.TestCase):
             else:
                 os.environ[k] = v
 
-    def test_01_corpus_builder_pii_masking_and_sono_separation(self) -> None:
+    def test_01_corpus_builder_pii_masking_and_industry_buckets(self) -> None:
         from backend.models.entities import Merchant
-        from backend.models.sono import SnDebt, SnRelationship
         from backend.services.cashflow_rag_service import build_cashflow_corpus
-        from backend.services.sono import ledger as sono_ledger
 
         db = self.db_mod.SessionLocal()
         try:
             retail = db.query(Merchant).filter(Merchant.id == "taphoa_giahung").first()
             self.assertIsNotNone(retail)
 
-            # Seed two-sided Sổ Nợ entries (1 confirmed, 1 one_sided) for taphoa_giahung
-            rel = SnRelationship(
-                merchant_id=retail.id,
-                customer_id=None,
-                merchant_alias="Chú Tư 0912345678",
-                status="unlinked",
-                head_hash=sono_ledger.GENESIS_HASH,
-                head_seq=0,
-            )
-            db.add(rel)
-            db.flush()
-            db.add(
-                SnDebt(
-                    relationship_id=rel.id,
-                    items="[]",
-                    amount=1_200_000,
-                    paid=200_000,
-                    status="confirmed_locked",
-                    note="Nợ đã khớp",
-                    due_date="2026-11-29",
-                    created_at="2026-11-26T08:00:00Z",
-                )
-            )
-            db.add(
-                SnDebt(
-                    relationship_id=rel.id,
-                    items="[]",
-                    amount=850_000,
-                    paid=0,
-                    status="one_sided",
-                    note="Chưa xác nhận",
-                    due_date="2026-11-30",
-                    created_at="2026-11-26T09:00:00Z",
-                )
-            )
-            db.commit()
-
             chunks, dash = build_cashflow_corpus(db, retail)
             by_id = {c.chunk_id: c for c in chunks}
             self.assertIn("merchant_core_summary", by_id)
             self.assertIn("merchant_forecast_14d", by_id)
-            self.assertIn("merchant_sono_two_way", by_id)
+            self.assertIn("merchant_customer_debts", by_id)
 
-            sono_txt = by_id["merchant_sono_two_way"].text
-            self.assertIn("1,000,000đ", sono_txt)
-            self.assertIn("850,000đ", sono_txt)
-            # Tên gọi (kèm SĐT) của khách không rời máy chủ: chỉ gửi mã tạm, bảng tra ngược giữ lại để hiển thị
-            self.assertNotIn("0912345678", sono_txt)
-            self.assertNotIn("Chú Tư", sono_txt)
-            self.assertRegex(sono_txt, r"Sổ khách #\d+")
-            self.assertIn("Chú Tư 0912345678", dash["_rag_pseudonyms"].values())
+            debt_txt = by_id["merchant_customer_debts"].text
+            self.assertRegex(debt_txt, r"Khách #\d+")
+            self.assertTrue(dash["_rag_pseudonyms"])
             all_text = "\n".join(c.text for c in chunks)
-            for code, name in dash["_rag_pseudonyms"].items():
+            for _code, name in dash["_rag_pseudonyms"].items():
                 self.assertNotIn(name, all_text)
 
             # Service shop includes escrow deposit chunk; Online COD includes COD batches chunk
@@ -372,7 +326,7 @@ class CashflowRagTestCase(unittest.TestCase):
             gemini_client._EMBED_CACHE.clear()
 
     def test_07_customer_names_never_reach_gemini_and_come_back_in_answer(self) -> None:
-        """Tên khách (nợ một phía + Sổ Nợ hai phía) bị thay bằng mã tạm khi gọi Gemini, rồi hiện lại cho chủ quán."""
+        """Tên khách mua chịu (CustomerDebt) bị thay bằng mã tạm khi gọi Gemini, rồi hiện lại cho chủ quán."""
         from backend.api.v1.cfo import ask_cfo_rag_endpoint
         from backend.schemas.cfo import CashflowRagRequest
         from backend.services import gemini_client

@@ -26,21 +26,56 @@ def lookup_idempotent_response(db: Session, key: str, scope: str) -> Optional[Di
     }
 
 
+def reserve_idempotent_key(
+    db: Session,
+    key: str,
+    scope: str,
+    status_code: int = 200,
+) -> Optional[IdempotencyRecord]:
+    """Reserve an idempotency key inside the caller's open transaction via flush()."""
+    if not key:
+        return None
+    rec = IdempotencyRecord(
+        idempotency_key=key,
+        scope=scope,
+        status_code=status_code,
+        response_json="{}",
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(rec)
+    db.flush()
+    return rec
+
+
 def save_idempotent_response(
     db: Session,
     key: str,
     scope: str,
     status_code: int,
     body: Dict[str, Any],
+    commit: bool = True,
 ) -> None:
     if not key:
         return
-    rec = IdempotencyRecord(
-        idempotency_key=key,
-        scope=scope,
-        status_code=status_code,
-        response_json=json.dumps(body, ensure_ascii=False),
-        created_at=datetime.now(timezone.utc),
+    rec = (
+        db.query(IdempotencyRecord)
+        .filter(IdempotencyRecord.idempotency_key == key, IdempotencyRecord.scope == scope)
+        .first()
     )
-    db.add(rec)
-    db.commit()
+    payload_json = json.dumps(body, ensure_ascii=False)
+    if rec is not None:
+        rec.status_code = status_code
+        rec.response_json = payload_json
+    else:
+        rec = IdempotencyRecord(
+            idempotency_key=key,
+            scope=scope,
+            status_code=status_code,
+            response_json=payload_json,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(rec)
+    if commit:
+        db.commit()
+    else:
+        db.flush()

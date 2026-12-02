@@ -6,6 +6,7 @@ const appState = {
   consumerHome: null,
   safetyOverview: null,
   mlAudit: null,
+  taxSummary: null,
   staffShift: null,
   ownerTab: "home", // home | cfo | copilot | safety | tax
   consumerTab: "qr", // qr | debts | deposit
@@ -17,6 +18,8 @@ const appState = {
   vendorCheckResult: null,
   vendorCheckDraft: null,
   messageCheckResult: null,
+  scamSender: "Zalo: Cán bộ Chi cục Thuế",
+  scamText: "",
   staffRefundResult: null,
   staffRefundState: {
     step: "form", // form | review | receipt
@@ -48,6 +51,7 @@ const appState = {
   cfoRagResult: null,
   cfoRagLoading: false,
   cfoRagShowSources: false,
+  cfoRagStale: false,
   cfoRagQuestion: "Dòng tiền 14 ngày tới có an toàn không và nên ưu tiên xử lý khoản nào?",
 };
 
@@ -163,18 +167,20 @@ async function handleRegister(evt) {
 }
 
 function logout() {
-  unmountSono();
   setToken("");
   appState.user = null;
   appState.cfo = null;
   appState.consumerHome = null;
   appState.safetyOverview = null;
   appState.mlAudit = null;
+  appState.taxSummary = null;
   appState.staffShift = null;
   appState.vendorCheckResult = null;
   appState.vendorCheckDraft = null;
   appState.selectedVendorInvoiceId = null;
   appState.messageCheckResult = null;
+  appState.scamSender = "Zalo: Cán bộ Chi cục Thuế";
+  appState.scamText = "";
   appState.staffRefundResult = null;
   appState.staffRefundState = {
     step: "form",
@@ -194,6 +200,7 @@ function logout() {
   appState.cfoRagResult = null;
   appState.cfoRagLoading = false;
   appState.cfoRagShowSources = false;
+  appState.cfoRagStale = false;
   document.getElementById("mobileStage").classList.remove("hidden");
   document.getElementById("authView").classList.remove("hidden");
   document.getElementById("appPhoneView").classList.add("hidden");
@@ -236,16 +243,32 @@ async function loadCfoRagStatus() {
   if (ok) appState.cfoRagStatus = data;
 }
 
+async function loadTaxSummary() {
+  const { ok, data } = await apiRequest("/api/v1/tax/summary");
+  if (ok) appState.taxSummary = data;
+}
+
+function markCashflowRagStale() {
+  if (appState.cfoRagResult) {
+    appState.cfoRagStale = true;
+  }
+}
+
 async function refreshOwnerData(silent = false) {
   const uid = appState.user?.id;
   if (!uid || appState.user.role !== "owner") return;
   const now = Date.now();
-  if (silent && now - appState.lastSyncMs < 2000) return;
-  await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit()]);
+  if (silent && now - appState.lastSyncMs < 500) return;
+  await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary()]);
   if (!appState.user || appState.user.id !== uid || appState.user.role !== "owner") return;
   appState.lastUpdatedAt = new Date();
   appState.lastSyncMs = Date.now();
-  if (!appState.confirmSheet) {
+  const activeEl = document.activeElement;
+  const isEditingInPhone =
+    activeEl &&
+    document.getElementById("phoneViewport")?.contains(activeEl) &&
+    ["INPUT", "TEXTAREA", "SELECT"].includes(activeEl.tagName);
+  if (!appState.confirmSheet && !isEditingInPhone) {
     renderOwnerPhone();
   }
 }
@@ -471,7 +494,7 @@ function renderIndustrySpecialCards(cfo) {
 function renderPayablesAndDebtsSection(cfo) {
   const feats = cfo.profile.features;
   const groups = cfo.payables_by_group || [];
-  const activeTab = feats.customer_debt_book ? appState.cfoDebtTab : "payables";
+  const activeTab = feats.customer_debt_book && appState.cfoDebtTab === "receivables" ? "receivables" : "payables";
 
   const twoWaySummary = feats.customer_debt_book && cfo.two_way_debt_summary
     ? `<div class="callout callout-blue" style="margin-bottom:10px">
@@ -484,27 +507,9 @@ function renderPayablesAndDebtsSection(cfo) {
       <div class="seg-tabs" style="margin-bottom:10px">
         <button class="seg-btn ${activeTab === "payables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='payables';renderOwnerPhone()">📤 Phải trả NCC</button>
         <button class="seg-btn ${activeTab === "receivables" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='receivables';renderOwnerPhone()">📥 Khách mua chịu (${fmtShort(cfo.total_customer_receivables)})</button>
-        <button class="seg-btn ${activeTab === "twoway" ? "active" : ""}" type="button" onclick="appState.cfoDebtTab='twoway';renderOwnerPhone()">🤝 Khách xác nhận</button>
       </div>
     `
     : "";
-
-  if (activeTab === "twoway") {
-    // Sổ Nợ hai phía: khách xác nhận khoản nợ trong ví của họ, nợ tự gạch khi khách quét QR.
-    // Component nằm ở sono-views.js; được gắn sau khi render (mountSonoIfNeeded).
-    return `
-      <div class="card">
-        <div class="row-between" style="margin-bottom:8px">
-          <h3 class="card-h">📒 Công nợ 2 chiều (Tạp hóa)</h3>
-          <a class="btn-outline-sm" href="/sono" target="_blank" rel="noopener" style="text-decoration:none">Xem hai phía ↗</a>
-        </div>
-        ${twoWaySummary}
-        ${twoWayTabs}
-        <div class="muted-sm" style="margin-bottom:8px">Khách xác nhận khoản nợ trong ví MoMo của họ. Nợ tự gạch khi khách quét QR mua hàng và chọn trả luôn nợ cũ.</div>
-        <div id="sonoMount"></div>
-      </div>
-    `;
-  }
 
   if (activeTab === "receivables") {
     const addDebtForm = appState.showAddDebtForm
@@ -590,11 +595,19 @@ function renderPayablesAndDebtsSection(cfo) {
         <div class="field"><label>Tên đối tác / Khoản phải trả</label><input id="payName" class="input" placeholder="VD: Nhập sữa tuần mới"/></div>
         <div class="row-2">
           <div class="field"><label>Số tiền (đ)</label><input id="payAmt" type="number" class="input" value="4500000"/></div>
-          <div class="field"><label>Ghi chú</label><input id="payNote" class="input" value="Công nợ định kỳ"/></div>
+          <div class="field"><label>Hạn thanh toán</label><input id="payDueDate" type="date" class="input"/></div>
+        </div>
+        <div class="row-2">
+          <div class="field"><label>Mã hóa đơn (tùy chọn)</label><input id="payInvCode" class="input" placeholder="VD: NL-2610"/></div>
+          <div class="field"><label>Kỳ thanh toán (tùy chọn)</label><input id="payPeriod" class="input" placeholder="VD: 2026-12"/></div>
         </div>
         <div class="row-2">
           <div class="field"><label>Số TK nhận (tùy chọn)</label><input id="payAcct" class="input" placeholder="Để trống nếu chưa có"/></div>
+          <div class="field"><label>Tên chủ TK nhận (tùy chọn)</label><input id="payHolder" class="input" placeholder="VD: NGUYEN VAN BAO"/></div>
+        </div>
+        <div class="row-2">
           <div class="field"><label>Ngân hàng (tùy chọn)</label><input id="payBank" class="input" placeholder="VD: Techcombank"/></div>
+          <div class="field"><label>Ghi chú</label><input id="payNote" class="input" value="Công nợ định kỳ"/></div>
         </div>
         <div class="btn-row">
           <button class="btn-sm-momo" type="button" onclick="submitPayable()">Lưu khoản phải trả</button>
@@ -831,6 +844,30 @@ function plainPosAlert(ev) {
   };
 }
 
+function plainScamMsgAlert(ev) {
+  const ctx = ev.context || {};
+  const sender = ctx.sender_info || "Chưa rõ người gửi";
+  const topReason = (ev.reasons || [])[0] || ev.summary || "Chứa đường dẫn hoặc yêu cầu đáng nghi.";
+  if (ev.decision === "ALLOW") {
+    return {
+      tone: "ok",
+      headline: "Tin nhắn hợp lệ từ kênh chính thống",
+      body: `Người gửi: ${sender}. ${topReason}`,
+    };
+  }
+  return {
+    tone: ev.decision === "HOLD" ? "danger" : "warn",
+    headline: ev.decision === "HOLD" ? "Tin nhắn nghi lừa đảo / giả mạo" : "Tin nhắn đáng ngờ cần kiểm tra",
+    body: `Người gửi: ${sender}. ${topReason}`,
+  };
+}
+
+function getPlainAlertForEvent(ev) {
+  if (ev.scenario === "refund_audit") return plainPosAlert(ev);
+  if (ev.scenario === "scam_message") return plainScamMsgAlert(ev);
+  return plainVendorAlert(ev);
+}
+
 function renderTaxPostNotice(taxDocStatus) {
   if (taxDocStatus === "cash_over_5m_warn") {
     return "Cần lưu ý ở mục Thuế: khoản chi tiền mặt từ 5.000.000đ trở lên cần thanh toán không dùng tiền mặt để đủ điều kiện chứng từ (NĐ 68/2026).";
@@ -844,16 +881,18 @@ function renderTaxPostNotice(taxDocStatus) {
 function getSafetyActionCount(cfo = appState.cfo) {
   const ov = appState.safetyOverview;
   const pendingInvs = ov?.pending_invoices || (cfo?.payables || []).filter((p) => p.status !== "paid");
-  const holdInvs = pendingInvs.filter((i) => i.status === "on_hold_verification" || Number(i.disputed_amount || 0) > 0);
-  const holdInvIds = new Set(holdInvs.map((i) => i.id));
+  const holdOnlyInvs = pendingInvs.filter((i) => i.status === "on_hold_verification");
+  const disputedInvs = ov?.disputed_invoices || (cfo?.payables || []).filter((p) => Number(p.disputed_amount || 0) > 0);
+  const disputedOnlyInvs = disputedInvs.filter((i) => i.status !== "on_hold_verification");
+  const actionInvIds = new Set([...holdOnlyInvs.map((i) => i.id), ...disputedOnlyInvs.map((i) => i.id)]);
   const recentEvents = ov?.recent_events || [];
   const pendingEvents = recentEvents.filter(
     (e) =>
       e.owner_feedback === "pending" &&
       (e.decision === "HOLD" || e.decision === "CAUTION") &&
-      !(e.context?.invoice_id && holdInvIds.has(Number(e.context.invoice_id)))
+      !(e.context?.invoice_id && actionInvIds.has(Number(e.context.invoice_id)))
   );
-  return holdInvs.length + pendingEvents.length;
+  return holdOnlyInvs.length + disputedOnlyInvs.length + pendingEvents.length;
 }
 
 function renderSafetyTab(cfo) {
@@ -862,16 +901,18 @@ function renderSafetyTab(cfo) {
   const sub = appState.safetySubTab === "ml" ? "pos" : appState.safetySubTab === "b2b" ? "inbox" : (appState.safetySubTab || "inbox");
 
   const pendingInvs = ov?.pending_invoices || (cfo?.payables || []).filter((p) => p.status !== "paid");
-  const holdInvs = pendingInvs.filter((i) => i.status === "on_hold_verification" || Number(i.disputed_amount || 0) > 0);
-  const holdInvIds = new Set(holdInvs.map((i) => i.id));
+  const holdInvs = pendingInvs.filter((i) => i.status === "on_hold_verification");
+  const disputedInvs = ov?.disputed_invoices || (cfo?.payables || []).filter((p) => Number(p.disputed_amount || 0) > 0);
+  const disputedOnlyInvs = disputedInvs.filter((i) => i.status !== "on_hold_verification");
+  const actionInvIds = new Set([...holdInvs.map((i) => i.id), ...disputedOnlyInvs.map((i) => i.id)]);
   const recentEvents = ov?.recent_events || [];
   const pendingEvents = recentEvents.filter(
     (e) =>
       e.owner_feedback === "pending" &&
       (e.decision === "HOLD" || e.decision === "CAUTION") &&
-      !(e.context?.invoice_id && holdInvIds.has(Number(e.context.invoice_id)))
+      !(e.context?.invoice_id && actionInvIds.has(Number(e.context.invoice_id)))
   );
-  const actionCount = holdInvs.length + pendingEvents.length;
+  const actionCount = holdInvs.length + disputedOnlyInvs.length + pendingEvents.length;
 
   const subNav = `
     <div class="card">
@@ -886,22 +927,57 @@ function renderSafetyTab(cfo) {
   if (sub === "inbox") {
     const holdInvCards = holdInvs
       .map((inv) => {
-        const isDisputedOnly = inv.status !== "on_hold_verification" && Number(inv.disputed_amount || 0) > 0;
         const rem = Number(inv.remaining_amount ?? inv.amount ?? 0);
+        const heldEv = inv.held_event || null;
+        const heldCtx = heldEv?.context || null;
+        const sc = heldCtx?.scenario_code || "";
+        const isDup = sc === "scenario_1_exact_duplicate_paid";
+        const isRed = sc === "red_label_blocked";
+        const codeTag = inv.invoice_code ? `${esc(inv.invoice_code)} · ` : "";
+        const headline = isDup
+          ? `Nghi trùng hóa đơn đã thanh toán (${esc(inv.invoice_code || "")})`
+          : isRed
+          ? `Tài khoản bị chặn Nhãn Đỏ (${esc(heldCtx?.account_number || inv.account_number || "")})`
+          : "Người nhận đã thay đổi";
+        const suspectDesc =
+          !isDup && heldCtx && heldCtx.account_number
+            ? ` (STK nghi vấn: ${esc(heldCtx.account_number)}${heldCtx.account_holder ? " · " + esc(heldCtx.account_holder) : ""})`
+            : "";
+        const bodyText = isDup
+          ? `${codeTag}${esc(inv.supplier_name)} (${fmtVnd(rem)}) trùng mã với hóa đơn đã thanh toán trước đó. Đã tạm giữ để tránh trả trùng.`
+          : `Khoản trả ${fmtVnd(rem)} cho ${codeTag}${esc(inv.supplier_name)}${suspectDesc} đang chờ xác minh. Tiền chưa chuyển. Khoản phải trả vẫn được giữ.`;
+        const btns =
+          isDup && heldEv?.id
+            ? `<button class="btn-danger-sm" type="button" onclick="runVendorAction(${heldEv.id}, 'reject_duplicate')">Hủy yêu cầu trùng</button>
+               <button class="btn-outline-sm" type="button" onclick="openPayConfirmSheet(${inv.id})">Xem chi tiết hóa đơn</button>`
+            : `<button class="btn-sm-momo" type="button" onclick="openPayConfirmSheet(${inv.id}, 'verify_guide')">Xem cách xác minh</button>
+               <button class="btn-outline-sm" type="button" onclick="openPayConfirmSheet(${inv.id})">Xem chi tiết hóa đơn</button>`;
         return `
-          <div class="alert-clean ${isDisputedOnly ? "warn" : "danger"}" style="margin-bottom:8px">
-            <div class="alert-clean-title">${isDisputedOnly ? "Số tiền hóa đơn có chênh lệch" : "Người nhận đã thay đổi"}</div>
+          <div class="alert-clean danger" style="margin-bottom:8px">
+            <div class="alert-clean-title">${headline}</div>
+            <div>${bodyText}</div>
+            <div class="btn-row" style="margin-top:8px">${btns}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    const disputeCards = disputedOnlyInvs
+      .map((inv) => {
+        const dispAmt = Number(inv.disputed_amount || 0);
+        const paidAmt = Number(inv.paid_amount || 0);
+        const evId = inv.dispute_event_id;
+        const btns = evId
+          ? `<button class="btn-outline-sm" type="button" onclick="resolveDisputeAction(${evId}, 'resolve_dispute_reject')">Từ chối phần vượt (đóng)</button>
+             <button class="btn-sm-momo" type="button" onclick="resolveDisputeAction(${evId}, 'resolve_dispute_pay')">Đã có chứng từ · Trả phần vượt</button>`
+          : `<button class="btn-outline-sm" type="button" onclick="openPayConfirmSheet(${inv.id})">Xem chi tiết hóa đơn</button>`;
+        return `
+          <div class="alert-clean warn" style="margin-bottom:8px">
+            <div class="alert-clean-title">Khoản chênh lệch đang tranh chấp</div>
             <div>
-              ${
-                isDisputedOnly
-                  ? `Hóa đơn ${esc(inv.supplier_name)} (${fmtVnd(rem)}) đang có phần chênh lệch ${fmtVnd(inv.disputed_amount)} chờ giải trình.`
-                  : `Khoản trả ${fmtVnd(rem)} cho ${esc(inv.supplier_name)} đang chờ xác minh. Tiền chưa chuyển. Khoản phải trả vẫn được giữ.`
-              }
+              Hóa đơn ${esc(inv.invoice_code || "")} · ${esc(inv.supplier_name)} đã trả ${fmtVnd(paidAmt)}; còn <strong>${fmtVnd(dispAmt)}</strong> phần vượt đang chờ chứng từ giải trình.
             </div>
-            <div class="btn-row" style="margin-top:8px">
-              <button class="btn-sm-momo" type="button" onclick="openPayConfirmSheet(${inv.id}, '${isDisputedOnly ? "summary" : "verify_guide"}')">Xem cách xác minh</button>
-              <button class="btn-outline-sm" type="button" onclick="openPayConfirmSheet(${inv.id})">Xem chi tiết hóa đơn</button>
-            </div>
+            <div class="btn-row" style="margin-top:8px">${btns}</div>
           </div>
         `;
       })
@@ -909,14 +985,22 @@ function renderSafetyTab(cfo) {
 
     const pendingEventCards = pendingEvents
       .map((ev) => {
-        const info = ev.scenario === "refund_audit" ? plainPosAlert(ev) : plainVendorAlert(ev);
-        const isVendor = ev.scenario !== "refund_audit";
+        const info = getPlainAlertForEvent(ev);
+        const isPos = ev.scenario === "refund_audit";
+        const isScamMsg = ev.scenario === "scam_message";
         const linkedInvId = ev.context?.invoice_id ? Number(ev.context.invoice_id) : null;
         const missingAcct = Boolean(ev.context?.missing_account || !(ev.context?.account_number || "").trim());
         let btns = "";
-        if (!isVendor) {
+        if (isPos) {
           btns = `<button class="btn-outline-sm" type="button" onclick="sendRiskFeedback(${ev.id}, 'false_positive')">Xác nhận hợp lệ</button>
                   <button class="btn-danger-sm" type="button" onclick="sendRiskFeedback(${ev.id}, 'confirmed_fraud')">Xác nhận bất thường</button>`;
+        } else if (isScamMsg) {
+          btns = `<button class="btn-danger-sm" type="button" onclick="sendRiskFeedback(${ev.id}, 'confirmed_fraud')">Đã báo lừa đảo</button>
+                  <button class="btn-outline-sm" type="button" onclick="sendRiskFeedback(${ev.id}, 'resolved')">Bỏ qua</button>`;
+        } else if (ev.context?.scenario_code === "scenario_2_fuzzy_duplicate") {
+          btns = `<button class="btn-danger-sm" type="button" onclick="runVendorAction(${ev.id}, 'reject_duplicate')">Hủy yêu cầu trùng</button>
+                  <button class="btn-sm-momo" type="button" onclick="runVendorAction(${ev.id}, 'confirm_new_obligation')">Xác nhận đợt mới</button>${linkedInvId ? `
+                  <button class="btn-outline-sm" type="button" onclick="openPayConfirmSheet(${linkedInvId})">Xem chi tiết</button>` : ""}`;
         } else if (linkedInvId) {
           btns = `<button class="btn-sm-momo" type="button" onclick="openPayConfirmSheet(${linkedInvId})">${missingAcct ? "Bổ sung tài khoản &amp; thanh toán" : "Xem &amp; xác minh"}</button>
                   <button class="btn-outline-sm" type="button" onclick="sendRiskFeedback(${ev.id}, 'false_positive')">Đã đối chiếu xong</button>`;
@@ -935,8 +1019,8 @@ function renderSafetyTab(cfo) {
       .join("");
 
     const todoHtml =
-      holdInvCards || pendingEventCards
-        ? `${holdInvCards}${pendingEventCards}`
+      holdInvCards || disputeCards || pendingEventCards
+        ? `${holdInvCards}${disputeCards}${pendingEventCards}`
         : `<div class="alert-clean ok"><div class="alert-clean-title">Không có việc cần xác minh</div><div>Mọi khoản chi và giao dịch gần đây đều khớp hồ sơ.</div></div>`;
 
     const syncedPayablesHtml = pendingInvs.length
@@ -970,7 +1054,7 @@ function renderSafetyTab(cfo) {
     const historyHtml = historyEvents.length
       ? historyEvents
           .map((e) => {
-            const info = e.scenario === "refund_audit" ? plainPosAlert(e) : plainVendorAlert(e);
+            const info = getPlainAlertForEvent(e);
             const fbBadge =
               e.owner_feedback === "confirmed_fraud"
                 ? `<span class="badge badge-danger">Đã chặn</span>`
@@ -980,13 +1064,17 @@ function renderSafetyTab(cfo) {
                 ? `<span class="badge badge-ok">Đã xử lý</span>`
                 : `<span class="badge badge-ok">Khớp hồ sơ</span>`;
             const amt = Number(e.context?.amount || 0);
+            const detailLine =
+              e.scenario === "scam_message"
+                ? esc(e.context?.sender_info || e.summary || "")
+                : `${amt > 0 ? fmtVnd(amt) + " · " : ""}${esc(e.context?.supplier_name || e.summary || "")}`;
             return `
               <div class="list-item">
                 <div class="row-between">
                   <strong style="font-size:12.5px">${esc(info.headline)}</strong>
                   ${fbBadge}
                 </div>
-                <div class="muted-sm">${amt > 0 ? fmtVnd(amt) + " · " : ""}${esc(e.context?.supplier_name || e.summary || "")}</div>
+                <div class="muted-sm">${detailLine}</div>
               </div>
             `;
           })
@@ -1090,8 +1178,56 @@ function renderSafetyTab(cfo) {
       `
       : "";
 
+    const targetPend = pendingInvs.find((i) => i.status !== "on_hold_verification") || pendingInvs[0] || null;
+    const targetPaid = (ov?.paid_invoices || [])[0] || null;
+    const externalInboxHtml = `
+      <div class="card">
+        <div class="row-between" style="margin-bottom:6px">
+          <h3 class="card-h">📥 Yêu cầu mới NCC &amp; bên ngoài gửi tới</h3>
+          <span class="badge badge-pink">Hộp thư đến</span>
+        </div>
+        <div class="muted-sm">Các đề nghị chuyển khoản, hóa đơn gửi trùng hoặc tin nhắn lạ từ bên ngoài gửi tới máy chủ quán.</div>
+        <div class="list-item">
+          <div class="row-between">
+            <strong style="font-size:12.5px">Zalo kế toán: Đổi STK nhận (${esc(targetPend?.supplier_name || "Cà Phê Đà Lạt Roastery")})</strong>
+            <button class="btn-outline-sm" type="button" onclick="receiveExternalB2bRequest('impersonation')">Mở &amp; kiểm tra</button>
+          </div>
+          <div class="muted-sm" style="margin:2px 0">"Tài khoản công ty đang bảo trì, chuyển gấp sang MB Bank 998811223344 (NGUYEN VAN BAO)"</div>
+        </div>
+        <div class="list-item">
+          <div class="row-between">
+            <strong style="font-size:12.5px">Email nhắc thanh toán mã ${esc(targetPaid?.invoice_code || "NL-2610")}</strong>
+            <button class="btn-outline-sm" type="button" onclick="receiveExternalB2bRequest('duplicate')">Mở &amp; kiểm tra</button>
+          </div>
+          <div class="muted-sm" style="margin:2px 0">Gửi lại hóa đơn ${fmtVnd(targetPaid?.amount || 11500000)} dù sổ quán đã thanh toán trước đó</div>
+        </div>
+        <div class="list-item">
+          <div class="row-between">
+            <strong style="font-size:12.5px">Đề nghị thu vượt +2,5tr (${esc(targetPend?.invoice_code || "NL-2611")})</strong>
+            <button class="btn-outline-sm" type="button" onclick="receiveExternalB2bRequest('overbill')">Mở &amp; kiểm tra</button>
+          </div>
+          <div class="muted-sm" style="margin:2px 0">Đòi thanh toán ${fmtVnd(Number(targetPend?.amount || 12500000) + 2500000)} cao hơn ${fmtVnd(targetPend?.amount || 12500000)} đã chốt</div>
+        </div>
+        <div class="list-item">
+          <div class="row-between">
+            <strong style="font-size:12.5px">Thông báo đổi NH ACB (cùng pháp nhân)</strong>
+            <button class="btn-outline-sm" type="button" onclick="receiveExternalB2bRequest('bank_switch')">Mở &amp; kiểm tra</button>
+          </div>
+          <div class="muted-sm" style="margin:2px 0">Cập nhật STK mới ACB 102938475601 đứng tên ${esc(targetPend?.account_holder || targetPend?.supplier_name || "CONG TY CA PHE DA LAT")}</div>
+        </div>
+        <div class="list-item">
+          <div class="row-between">
+            <strong style="font-size:12.5px">Tin nhắn Zalo giả Chi cục Thuế (.apk)</strong>
+            <button class="btn-outline-sm" type="button" onclick="receiveExternalScamMessage('tax_apk')">Mở &amp; quét</button>
+          </div>
+          <div class="muted-sm" style="margin:2px 0">"Vượt ngưỡng thuế phải nộp phạt qua link etax.apk trong 2 giờ..."</div>
+        </div>
+      </div>
+    `;
+
     return `
       ${subNav}
+      ${externalInboxHtml}
       <div class="card">
         <div class="row-between" style="margin-bottom:8px">
           <h3 class="card-h">Việc cần bạn xác minh</h3>
@@ -1221,8 +1357,8 @@ function renderSafetyTab(cfo) {
         <button class="qchip" type="button" onclick="presetScamMsg('etax_real')">Mẫu eTax thật</button>
         <button class="qchip" type="button" onclick="presetScamMsg('bank_otp')">Mẫu giả Bank đòi OTP</button>
       </div>
-      <div class="field"><label>Người gửi / Đầu số / Zalo</label><input id="scamSender" class="input" value="Zalo: Cán bộ Thuế KV"/></div>
-      <div class="field"><label>Nội dung tin nhắn hoặc đường link nhận được</label><textarea id="scamText" class="input" rows="3" placeholder="Dán tin nhắn nghi ngờ vào đây..."></textarea></div>
+      <div class="field"><label>Người gửi / Đầu số / Zalo</label><input id="scamSender" class="input" value="${esc(appState.scamSender || "")}" oninput="appState.scamSender=this.value"/></div>
+      <div class="field"><label>Nội dung tin nhắn hoặc đường link nhận được</label><textarea id="scamText" class="input" rows="3" placeholder="Dán tin nhắn nghi ngờ vào đây..." oninput="appState.scamText=this.value">${esc(appState.scamText || "")}</textarea></div>
       <button class="btn-momo btn-full" type="button" onclick="submitMessageScan()">Kiểm tra &amp; đối chiếu sổ quán</button>
     </div>
     ${mResHtml}
@@ -1318,8 +1454,13 @@ function renderCashflowRagSection(cfo) {
       ? `<div class="quick-chips" style="margin-top:8px">${res.follow_up_questions.map((fq) => `<button class="qchip" type="button" onclick="askCashflowRag(${esc(JSON.stringify(fq))})">↪ ${esc(fq)}</button>`).join("")}</div>`
       : "";
 
+    const staleBannerHtml = appState.cfoRagStale
+      ? `<div class="callout callout-warn" style="margin-bottom:8px">⚠️ Số dư hoặc công nợ vừa thay đổi sau thời điểm tư vấn. Hãy bấm <strong>Phân tích dòng tiền bằng RAG</strong> để cập nhật số liệu mới nhất.</div>`
+      : "";
+
     resultHtml = `
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb">
+        ${staleBannerHtml}
         <div class="row-between" style="margin-bottom:6px">
           <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? `✨ ${esc(res.model)} · RAG` : "🧮 RAG Nội bộ"}</span>
           <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Gemini Embed + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
@@ -1352,7 +1493,7 @@ function renderCashflowRagSection(cfo) {
       <div class="quick-chips" style="margin:8px 0">
         <button class="qchip" type="button" onclick="askCashflowRag('Tiền thảnh thơi hiện tại bao nhiêu và có nên quét Túi Thần Tài không?')">💧 Túi Thần Tài?</button>
         <button class="qchip" type="button" onclick="askCashflowRag('14 ngày tới có ngày nào âm quỹ không và vì khoản nào?')">📉 Rủi ro âm quỹ?</button>
-        <button class="qchip" type="button" onclick="askCashflowRag('Công nợ khách mua chịu và Sổ Nợ hai phía ảnh hưởng dòng tiền thế nào?')">📒 Công nợ &amp; Sổ Nợ</button>
+        <button class="qchip" type="button" onclick="askCashflowRag('Công nợ khách mua chịu ảnh hưởng dòng tiền thế nào?')">📒 Công nợ khách</button>
         <button class="qchip" type="button" onclick="askCashflowRag('Có khoản phải trả nào từ 5 triệu trở lên cần lưu ý chuyển khoản không?')">🧾 Hóa đơn ≥5tr</button>
       </div>
       <div class="field" style="margin-bottom:8px">
@@ -1362,6 +1503,130 @@ function renderCashflowRagSection(cfo) {
       ${resultHtml}
     </div>
   `;
+}
+
+function renderTaxTab(cfo) {
+  const tx = appState.taxSummary;
+  if (!tx) {
+    return `<div class="card"><div class="muted-sm">Đang tải số liệu Thuế 2026...</div></div>`;
+  }
+
+  const threshold = Number(tx.threshold || 1000000000);
+  const annEst = Number(tx.annualized_revenue_est || 0);
+  const pct = Math.min(100, Math.max(0, Number(tx.threshold_pct || 0)));
+  const isExempt = tx.regime_code === "exempt_under_1b";
+  const excl = tx.excluded_inflows || {};
+  const aud = tx.expense_audit || {};
+  const flagged = aud.flagged_expenses || [];
+  const filings = tx.filings || [];
+
+  const barColor = isExempt ? "var(--emerald)" : tx.regime_code === "direct_revenue_1b_3b" ? "var(--amber)" : "var(--crimson)";
+  const exclTotal = Number(excl.total_excluded || 0);
+
+  const flaggedHtml = flagged.length
+    ? flagged
+        .map(
+          (ex) => `
+          <div class="alert-clean warn" style="margin-top:8px">
+            <div class="alert-clean-title">${esc(ex.counterparty)} · ${fmtVnd(ex.amount)}</div>
+            <div class="muted-sm" style="margin:2px 0">${esc(ex.entry_date)} · ${esc(ex.reason)}</div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div class="callout callout-ok" style="margin-top:8px">Chưa phát hiện khoản chi tiền mặt &ge; ${fmtShort(tx.cash_expense_limit || 5000000)} hay chi thiếu chứng từ.</div>`;
+
+  const filingsHtml = filings.length
+    ? filings
+        .map(
+          (f) => `
+          <div class="list-item">
+            <div class="row-between">
+              <strong style="font-size:12.5px">${esc(f.form_code)} · Kỳ ${esc(f.period)}</strong>
+              <span class="badge badge-ok">${esc(f.status === "draft" ? "Bản nháp" : f.status)}</span>
+            </div>
+            <div class="muted-sm" style="margin:2px 0">Doanh thu kê khai: <strong>${fmtVnd(f.declared_revenue)}</strong> · Thuế GTGT+TNCN: <strong>${fmtVnd(f.total_tax)}</strong></div>
+            <div class="muted-sm" style="margin:0;font-size:11px">Lưu ngày ${esc(f.saved_at)} · ${esc(f.note)}</div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div class="muted-sm">Chưa có bản nháp tờ khai nào được lưu.</div>`;
+
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">📊 Thước đo Ngưỡng 1 tỷ (NĐ 68 &amp; NĐ 141)</h3>
+        <span class="badge ${isExempt ? "badge-ok" : "badge-warn"}">${pct}% ngưỡng</span>
+      </div>
+      <div style="font-size:20px;font-weight:800;color:${barColor};margin-bottom:4px">${fmtVnd(annEst)} <span style="font-size:12px;font-weight:500;color:var(--muted)">/ ${fmtShort(threshold)}/năm</span></div>
+      <div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:6px 0 8px">
+        <div style="width:${pct}%;height:100%;background:${barColor};border-radius:999px;transition:width 0.3s"></div>
+      </div>
+      <div class="callout ${isExempt ? "callout-ok" : "callout-warn"}" style="margin-bottom:8px">
+        <strong>${esc(tx.regime_label)}</strong><br/>
+        <span style="font-size:11.5px">Ngành ${esc(tx.industry_label)} · Hạn kê khai kỳ ${esc(tx.current_period)}: <strong>${esc(tx.filing_deadline.split("-").reverse().join("/"))}</strong></span>
+      </div>
+      <div class="formula-box">
+        <div class="formula-row"><span>Doanh thu bán hàng ghi nhận (${tx.observed_days} ngày)</span><strong>${fmtVnd(tx.gross_sales_observed)}</strong></div>
+        <div class="formula-row"><span>− Hàng hoàn có gắn đơn gốc (giảm trừ)</span><span style="color:var(--emerald)">-${fmtVnd(tx.linked_refunds_total)}</span></div>
+        <div class="formula-row"><span>Doanh thu thuần làm căn cứ ước tính năm</span><strong>${fmtVnd(tx.taxable_revenue_observed)}</strong></div>
+        <div class="formula-row" style="border-top:1px dashed #e2e8f0;padding-top:6px;margin-top:4px">
+          <span>Đã tự loại khỏi doanh thu tính thuế (Cọc khách / COD chờ / Tiền cá nhân)</span>
+          <strong style="color:var(--emerald)">${fmtVnd(exclTotal)}</strong>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🧾 Soi chứng từ chi phí (NĐ 68 · Tiền mặt ≥ 5tr)</h3>
+        <span class="badge ${(aud.cash_over_5m_count || 0) + (aud.missing_doc_count || 0) > 0 ? "badge-warn" : "badge-ok"}">${(aud.cash_over_5m_count || 0) + (aud.missing_doc_count || 0)} lưu ý</span>
+      </div>
+      <div class="formula-box">
+        <div class="formula-row"><span>Chi chuyển khoản/MoMo hợp lệ (${aud.tax_eligible_count || 0} khoản)</span><strong style="color:var(--emerald)">${fmtVnd(aud.tax_eligible_total || 0)}</strong></div>
+        <div class="formula-row"><span>Chi tiền mặt ≥ 5tr cần chứng từ ngân hàng (${aud.cash_over_5m_count || 0} khoản)</span><strong style="color:var(--amber)">${fmtVnd(aud.cash_over_5m_total || 0)}</strong></div>
+        <div class="formula-row"><span>Khoản chi thiếu hóa đơn đối chiếu (${aud.missing_doc_count || 0} khoản)</span><strong style="color:var(--crimson)">${fmtVnd(aud.missing_doc_total || 0)}</strong></div>
+      </div>
+      ${flaggedHtml}
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">📝 Nháp Tờ khai 01/CNKD (${esc(tx.current_period)})</h3>
+        <span class="badge badge-pink">${isExempt ? "0đ thuế" : fmtShort(tx.est_quarter_total_tax)}</span>
+      </div>
+      <div class="muted-sm">Mức thuế ước tính quý: GTGT <strong>${fmtVnd(tx.est_quarter_vat)}</strong> (${(Number(tx.vat_rate || 0) * 100).toFixed(1)}%) + TNCN <strong>${fmtVnd(tx.est_quarter_pit)}</strong> (${(Number(tx.pit_rate || 0) * 100).toFixed(1)}%).</div>
+      <div class="row-2" style="margin-top:8px">
+        <div class="field"><label>Kỳ kê khai</label><input id="taxPeriodInput" class="input" value="${esc(tx.current_period)}"/></div>
+        <div class="field"><label>Doanh thu kê khai quý (đ)</label><input id="taxRevInput" type="number" class="input" value="${Math.round(tx.quarter_est_revenue || 0)}"/></div>
+      </div>
+      <div class="field"><label>Ghi chú tờ khai</label><input id="taxNoteInput" class="input" value="Nháp tờ khai 01/CNKD đối chiếu sổ CFO Moni"/></div>
+      <button class="btn-momo btn-full" type="button" onclick="submitTaxFilingDraft()">Lưu nháp tờ khai 01/CNKD</button>
+      <div style="margin-top:10px">
+        <strong style="font-size:12.5px">Lịch sử nháp đã lưu (${filings.length})</strong>
+        <div style="margin-top:6px">${filingsHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
+async function submitTaxFilingDraft() {
+  const payload = {
+    period: (document.getElementById("taxPeriodInput")?.value || "").trim() || null,
+    form_code: "01/CNKD",
+    declared_revenue: Number(document.getElementById("taxRevInput")?.value || 0),
+    note: (document.getElementById("taxNoteInput")?.value || "").trim(),
+  };
+  const { ok, data } = await apiRequest("/api/v1/tax/filings", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  if (!ok) return showToast(data?.detail || "Không lưu được nháp tờ khai.");
+  appState.taxSummary = data.summary;
+  appState.lastUpdatedAt = new Date();
+  renderOwnerPhone();
+  showToast(data.message || "Đã lưu nháp tờ khai 01/CNKD!");
 }
 
 function renderCopilotTab(cfo) {
@@ -1476,24 +1741,7 @@ function renderCopilotTab(cfo) {
   `;
 }
 
-let sonoView = null;
-
-function unmountSono() {
-  if (sonoView) {
-    sonoView.destroy(); // đóng WebSocket realtime của Sổ Nợ
-    sonoView = null;
-  }
-}
-
-function mountSonoIfNeeded() {
-  const el = document.getElementById("sonoMount");
-  if (!el || typeof Sono === "undefined") return;
-  sonoView = new Sono.MerchantView(el, { getToken });
-  sonoView.mount();
-}
-
 function renderOwnerPhone() {
-  unmountSono();
   const user = appState.user;
   const cfo = appState.cfo;
   const tab = appState.ownerTab;
@@ -1649,10 +1897,7 @@ function renderOwnerPhone() {
   } else if (tab === "safety") {
     bodyHtml = renderSafetyTab(cfo);
   } else if (tab === "tax") {
-    bodyHtml = `
-      ${emptySlotCard("Thước đo Ngưỡng 1 tỷ (Bước #5)", "Tách tiền cá nhân/cọc khách khỏi doanh thu tính thuế 2026")}
-      ${emptySlotCard("Đối chiếu & Tờ khai 01/CNKD", "Cảnh báo chi tiền mặt >= 5tr (NĐ 68) & xuất sổ sách")}
-    `;
+    bodyHtml = renderTaxTab(cfo);
   } else if (tab === "copilot") {
     bodyHtml = renderCopilotTab(cfo);
   }
@@ -1717,7 +1962,6 @@ function renderOwnerPhone() {
       <span class="mnav-ico">🧾</span><span class="mnav-txt">Thuế 2026</span>
     </button>
   `;
-  mountSonoIfNeeded();
 }
 
 // Live CFO Actions
@@ -1734,6 +1978,8 @@ async function runSweep(direction, amount, holdDays) {
   });
   if (!ok) return showToast(data?.detail || "Không điều chuyển được tiền.");
   appState.cfo = data.dashboard;
+  markCashflowRagStale();
+  await loadCfoRagStatus();
   renderOwnerPhone();
   showToast(
     direction === "in_to_ttt"
@@ -1743,13 +1989,19 @@ async function runSweep(direction, amount, holdDays) {
 }
 
 async function submitPayable() {
+  const invCode = (document.getElementById("payInvCode")?.value || "").trim();
+  const dueDate = (document.getElementById("payDueDate")?.value || "").trim();
   const payload = {
     expense_group: document.getElementById("payGroup").value,
     supplier_name: document.getElementById("payName").value,
     amount: Number(document.getElementById("payAmt").value || 0),
-    note: document.getElementById("payNote").value,
+    due_date: dueDate || null,
+    invoice_code: invCode || null,
+    billing_period: (document.getElementById("payPeriod")?.value || "").trim(),
     account_number: (document.getElementById("payAcct")?.value || "").trim(),
-    bank_name: (document.getElementById("payBank")?.value || "").trim(),
+    account_holder: (document.getElementById("payHolder")?.value || "").trim(),
+    bank_name: (document.getElementById("payBank")?.value || "").trim() || "MoMo / VietQR",
+    note: document.getElementById("payNote").value,
   };
   const { ok, data } = await apiRequest("/api/v1/cfo/invoices", {
     method: "POST",
@@ -1758,7 +2010,8 @@ async function submitPayable() {
   if (!ok) return showToast(data?.detail || "Lỗi thêm khoản phải trả.");
   appState.showAddPayableForm = false;
   appState.cfo = data.dashboard;
-  await Promise.all([loadSafetyOverview(), loadMlAudit()]);
+  markCashflowRagStale();
+  await Promise.all([loadSafetyOverview(), loadMlAudit(), loadCfoRagStatus(), loadTaxSummary()]);
   appState.lastUpdatedAt = new Date();
   appState.lastSyncMs = Date.now();
   renderOwnerPhone();
@@ -1777,7 +2030,8 @@ async function payInvoiceAction(iid, payAmount = null, paymentChannel = "momo_wa
   });
   if (!ok) return showToast(data?.detail || "Không thanh toán được.");
   appState.cfo = data.dashboard;
-  await Promise.all([loadSafetyOverview(), loadMlAudit()]);
+  markCashflowRagStale();
+  await Promise.all([loadSafetyOverview(), loadMlAudit(), loadCfoRagStatus(), loadTaxSummary()]);
   appState.lastUpdatedAt = new Date();
   appState.confirmSheet = {
     type: "pay_receipt",
@@ -1894,7 +2148,12 @@ async function sheetVendorAction(action) {
   if (!ok) return showToast(data?.detail || "Không thực hiện được thao tác.");
 
   if (data.dashboard) appState.cfo = data.dashboard;
-  await Promise.all([loadSafetyOverview(), loadMlAudit()]);
+  if (data.receipt || action === "verify_and_pay" || action === "pay_confirmed_only") {
+    markCashflowRagStale();
+    await Promise.all([loadSafetyOverview(), loadMlAudit(), loadCfoRagStatus(), loadTaxSummary()]);
+  } else {
+    await Promise.all([loadSafetyOverview(), loadMlAudit()]);
+  }
   appState.lastUpdatedAt = new Date();
 
   if (data.receipt && (action === "verify_and_pay" || action === "pay_confirmed_only")) {
@@ -1964,6 +2223,7 @@ function renderConfirmSheet() {
           ${sh?.can_report_red_label && sh?.id ? `<button class="btn-danger-sm" style="min-height:42px;padding:0 12px" type="button" onclick="sheetVendorAction('report_red_label')">Báo nghi lừa đảo</button>` : ""}
           <button class="btn-momo" style="flex:1;${canReview ? "" : "opacity:0.45"}" type="button" ${canReview ? "" : "disabled"} onclick="setPaySheetStep('final_review')">Xem lại giao dịch</button>
         </div>
+        ${st.invoice?.status === "on_hold_verification" && sh?.id && mem.trusted_accounts?.length && sc !== "scenario_1_exact_duplicate_paid" && sc !== "scenario_2_fuzzy_duplicate" ? `<button class="link-btn-sm" style="width:100%;text-align:center;margin-top:8px" type="button" onclick="releaseHeldInvoiceToOriginal(${sh.id}, ${st.invoice.id})">Bỏ yêu cầu mới · Dùng TK cũ đã lưu (${esc(mem.trusted_accounts[0])})</button>` : ""}
       `;
     } else if (st.step === "final_review") {
       bodyHtml = `
@@ -2010,10 +2270,12 @@ function renderConfirmSheet() {
           } else if (sc === "red_label_blocked") {
             actionBtns = `<button class="btn-outline-sm" style="flex:1;min-height:42px" type="button" onclick="closeConfirmSheet()">Đã hiểu</button>`;
           } else {
-            actionBtns = `
-              <button class="btn-outline-sm" style="min-height:42px;padding:0 12px" type="button" onclick="sheetVendorAction('hold_for_verification')">Giữ lại chờ xác minh</button>
-              <button class="btn-momo" style="flex:1" type="button" onclick="setPaySheetStep('verify_guide')">Xem cách xác minh</button>
-            `;
+            const alreadyHeld = st.invoice?.status === "on_hold_verification";
+            actionBtns = alreadyHeld
+              ? `<button class="btn-outline-sm" style="min-height:42px;padding:0 12px" type="button" onclick="closeConfirmSheet()">Đóng (vẫn giữ)</button>
+                 <button class="btn-momo" style="flex:1" type="button" onclick="setPaySheetStep('verify_guide')">Xem cách xác minh</button>`
+              : `<button class="btn-outline-sm" style="min-height:42px;padding:0 12px" type="button" onclick="sheetVendorAction('hold_for_verification')">Giữ lại chờ xác minh</button>
+                 <button class="btn-momo" style="flex:1" type="button" onclick="setPaySheetStep('verify_guide')">Xem cách xác minh</button>`;
           }
         } else if (dec === "CAUTION") {
           if (sc === "scenario_7_over_invoiced_dispute") {
@@ -2027,10 +2289,12 @@ function renderConfirmSheet() {
               <button class="btn-momo" style="flex:1" type="button" onclick="sheetVendorAction('confirm_new_obligation')">Xác nhận đợt mới</button>
             `;
           } else {
-            actionBtns = `
-              <button class="btn-outline-sm" style="min-height:42px;padding:0 12px" type="button" onclick="sheetVendorAction('hold_for_verification')">Giữ lại chờ xác minh</button>
-              <button class="btn-momo" style="flex:1" type="button" onclick="setPaySheetStep('verify_guide')">Xem cách xác minh</button>
-            `;
+            const alreadyHeld = st.invoice?.status === "on_hold_verification";
+            actionBtns = alreadyHeld
+              ? `<button class="btn-outline-sm" style="min-height:42px;padding:0 12px" type="button" onclick="closeConfirmSheet()">Đóng (vẫn giữ)</button>
+                 <button class="btn-momo" style="flex:1" type="button" onclick="setPaySheetStep('verify_guide')">Xem cách xác minh</button>`
+              : `<button class="btn-outline-sm" style="min-height:42px;padding:0 12px" type="button" onclick="sheetVendorAction('hold_for_verification')">Giữ lại chờ xác minh</button>
+                 <button class="btn-momo" style="flex:1" type="button" onclick="setPaySheetStep('verify_guide')">Xem cách xác minh</button>`;
           }
         } else {
           actionBtns = `
@@ -2099,6 +2363,7 @@ function renderConfirmSheet() {
         ${editAmountBox}
         ${taxNoteHtml}
         <div class="btn-row" style="margin-top:10px">${actionBtns}</div>
+        ${st.invoice?.status === "on_hold_verification" && sh?.id && mem.trusted_accounts?.length && sc !== "scenario_1_exact_duplicate_paid" && sc !== "scenario_2_fuzzy_duplicate" ? `<button class="link-btn-sm" style="width:100%;text-align:center;margin-top:8px" type="button" onclick="releaseHeldInvoiceToOriginal(${sh.id}, ${st.invoice.id})">Bỏ yêu cầu mới · Dùng TK cũ đã lưu (${esc(mem.trusted_accounts[0])})</button>` : ""}
       `;
     }
   } else if (st.type === "pay_receipt") {
@@ -2178,10 +2443,61 @@ function renderConfirmSheet() {
 
 async function openPayConfirmSheet(iid, initialStep = "summary") {
   const inv =
+    (appState.safetyOverview?.pending_invoices || []).find((p) => p.id === iid) ||
     (appState.cfo?.payables || []).find((p) => p.id === iid) ||
-    (appState.safetyOverview?.pending_invoices || []).find((p) => p.id === iid);
+    (appState.safetyOverview?.disputed_invoices || []).find((p) => p.id === iid);
   if (!inv) return;
   const payAmt = inv.remaining_amount != null ? Number(inv.remaining_amount) : Number(inv.amount || 0);
+
+  const heldEv =
+    inv.status === "on_hold_verification"
+      ? inv.held_event ||
+        (appState.safetyOverview?.recent_events || []).find(
+          (e) =>
+            e.scenario === "b2b_impersonation" &&
+            Number(e.context?.invoice_id) === Number(inv.id) &&
+            e.decision !== "ALLOW"
+        ) ||
+        null
+      : null;
+
+  if (heldEv && heldEv.context && heldEv.context.account_number) {
+    const ctx = heldEv.context;
+    const trustedAccts = ctx.trusted_accounts?.length ? ctx.trusted_accounts : inv.account_number ? [inv.account_number] : [];
+    const trustedHolders = ctx.trusted_holders?.length ? ctx.trusted_holders : inv.account_holder ? [inv.account_holder] : [];
+    appState.confirmSheet = {
+      type: "pay_invoice",
+      invoice: inv,
+      step: initialStep,
+      editRecipient: false,
+      editAmount: false,
+      verifyChecks: { calledOldChannel: false, verifiedHolderAndAmount: false },
+      draft: {
+        supplier_name: ctx.supplier_name || inv.supplier_name || "",
+        invoice_code: ctx.invoice_code || inv.invoice_code || "",
+        billing_period: ctx.billing_period || inv.billing_period || "",
+        account_number: ctx.account_number || "",
+        account_holder: ctx.account_holder || inv.account_holder || inv.supplier_name || "",
+        bank_name: ctx.bank_name || inv.bank_name || "",
+        amount: Number(ctx.amount || payAmt),
+        payment_channel: ctx.payment_channel || "momo_wallet",
+        request_message: ctx.request_message || "",
+      },
+      checking: false,
+      shieldResult: {
+        ...heldEv,
+        scenario_code: ctx.scenario_code || "",
+        can_report_red_label: !["scenario_1_exact_duplicate_paid", "scenario_2_fuzzy_duplicate", "red_label_blocked"].includes(ctx.scenario_code || ""),
+        vendor_memory: {
+          trusted_accounts: trustedAccts,
+          trusted_holders: trustedHolders,
+        },
+      },
+    };
+    renderConfirmSheet();
+    return;
+  }
+
   appState.confirmSheet = {
     type: "pay_invoice",
     invoice: inv,
@@ -2204,6 +2520,117 @@ async function openPayConfirmSheet(iid, initialStep = "summary") {
     shieldResult: null,
   };
   await runPaySheetAutoCheck();
+}
+
+async function receiveExternalB2bRequest(kind) {
+  const pend = (appState.safetyOverview?.pending_invoices || []).filter((i) => i.status !== "on_hold_verification");
+  const inv = pend[0] || (appState.cfo?.payables || []).find((p) => p.status !== "paid") || null;
+  const paidInv = (appState.safetyOverview?.paid_invoices || [])[0] || null;
+  const baseAmt = Number(inv?.remaining_amount ?? inv?.amount ?? 12500000);
+
+  let targetInv = inv;
+  let draft = {
+    supplier_name: inv?.supplier_name || "Cà Phê Đà Lạt Roastery",
+    invoice_code: inv?.invoice_code || "NL-2611",
+    billing_period: inv?.billing_period || "2026-11",
+    account_number: inv?.account_number || "190344556677",
+    account_holder: inv?.account_holder || "CONG TY CA PHE DA LAT ROASTERY",
+    bank_name: inv?.bank_name || "Techcombank",
+    amount: baseAmt,
+    payment_channel: "momo_wallet",
+    request_message: "",
+  };
+
+  if (kind === "impersonation") {
+    draft.account_number = "998811223344";
+    draft.account_holder = "NGUYEN VAN BAO";
+    draft.bank_name = "MB Bank";
+    draft.request_message = "Tài khoản công ty đang bảo trì, anh chuyển gấp trong 15 phút sang STK cá nhân mới này!";
+  } else if (kind === "duplicate") {
+    targetInv = paidInv || targetInv;
+    draft.supplier_name = paidInv?.supplier_name || draft.supplier_name;
+    draft.invoice_code = paidInv?.invoice_code || "NL-2610";
+    draft.billing_period = paidInv?.billing_period || "2026-10";
+    draft.account_number = paidInv?.account_number || draft.account_number;
+    draft.account_holder = paidInv?.account_holder || draft.account_holder;
+    draft.bank_name = paidInv?.bank_name || draft.bank_name;
+    draft.amount = Number(paidInv?.amount || 11500000);
+    draft.request_message = "NCC gửi lại email nhắc thanh toán hóa đơn cũ.";
+  } else if (kind === "overbill") {
+    draft.amount = baseAmt + 2500000;
+    draft.request_message = "NCC gửi đề nghị thu thêm 2.500.000đ phí phát sinh ngoài hợp đồng.";
+  } else if (kind === "bank_switch") {
+    draft.account_number = "102938475601";
+    draft.bank_name = "ACB";
+    draft.request_message = "Công ty mới mở thêm tài khoản ACB, vẫn giữ nguyên tên pháp nhân.";
+  }
+
+  appState.confirmSheet = {
+    type: "pay_invoice",
+    invoice: targetInv,
+    step: "summary",
+    editRecipient: false,
+    editAmount: false,
+    verifyChecks: { calledOldChannel: false, verifiedHolderAndAmount: false },
+    draft,
+    checking: true,
+    shieldResult: null,
+  };
+  await runPaySheetAutoCheck();
+}
+
+async function receiveExternalScamMessage(mode) {
+  appState.ownerTab = "safety";
+  appState.safetySubTab = "msg";
+  presetScamMsg(mode);
+  renderOwnerPhone();
+  await submitMessageScan();
+}
+
+async function releaseHeldInvoiceToOriginal(eventId, invoiceId) {
+  const { ok, data } = await apiRequest("/api/v1/shield/vendor-action", {
+    method: "POST",
+    body: JSON.stringify({
+      risk_event_id: eventId,
+      action: "release_hold_to_original",
+      idempotency_key: newIdempotencyKey("rel"),
+    }),
+  });
+  if (!ok) return showToast(data?.detail || "Không mở lại tài khoản cũ được.");
+  if (data.dashboard) appState.cfo = data.dashboard;
+  await Promise.all([loadSafetyOverview(), loadMlAudit()]);
+  appState.lastUpdatedAt = new Date();
+  renderOwnerPhone();
+  showToast(data.message);
+  await openPayConfirmSheet(invoiceId, "summary");
+}
+
+async function resolveDisputeAction(eventId, action) {
+  const { ok, data } = await apiRequest("/api/v1/shield/vendor-action", {
+    method: "POST",
+    body: JSON.stringify({
+      risk_event_id: eventId,
+      action,
+      idempotency_key: newIdempotencyKey("disp"),
+    }),
+  });
+  if (!ok) return showToast(data?.detail || "Không xử lý được phần tranh chấp.");
+  if (data.dashboard) appState.cfo = data.dashboard;
+  markCashflowRagStale();
+  await Promise.all([loadSafetyOverview(), loadMlAudit(), loadCfoRagStatus()]);
+  appState.lastUpdatedAt = new Date();
+  if (data.receipt) {
+    appState.confirmSheet = {
+      type: "pay_receipt",
+      receipt: {
+        ...data.receipt,
+        wallet_after: data.dashboard?.balances?.wallet_balance ?? appState.cfo?.balances?.wallet_balance ?? 0,
+      },
+    };
+    renderConfirmSheet();
+  }
+  renderOwnerPhone();
+  showToast(data.message);
 }
 
 function openVerifyEventSheet(eventId) {
@@ -2392,6 +2819,7 @@ async function askCashflowRag(customQuestion = null) {
     return showToast(data?.detail || "Không truy xuất được RAG dòng tiền.");
   }
   appState.cfoRagResult = data;
+  appState.cfoRagStale = false;
   renderOwnerPhone();
 }
 
@@ -2508,6 +2936,8 @@ async function collectDebtAction(debtId, method) {
   });
   if (!ok) return showToast(data?.detail || "Lỗi thu nợ.");
   appState.cfo = data.dashboard;
+  markCashflowRagStale();
+  await loadCfoRagStatus();
   renderOwnerPhone();
   showToast(data.message);
 }
@@ -2746,24 +3176,32 @@ async function runVendorAction(eventId, action) {
 
 function presetScamMsg(mode) {
   if (mode === "tax_apk") {
-    document.getElementById("scamSender").value = "Zalo: Cán bộ Chi cục Thuế";
-    document.getElementById("scamText").value =
+    appState.scamSender = "Zalo: Cán bộ Chi cục Thuế";
+    appState.scamText =
       "Cục Thuế thông báo Hộ kinh doanh vượt ngưỡng phải nộp phạt trong 2 giờ. Truy cập thuedientu-2026.vip/etax.apk để cập nhật hoặc chuyển 2500000đ vào STK 999888777666.";
   } else if (mode === "etax_real") {
-    document.getElementById("scamSender").value = "eTax Brandname";
-    document.getElementById("scamText").value =
+    appState.scamSender = "eTax Brandname";
+    appState.scamText =
       "Tổng cục Thuế (eTax): Nhắc nhở kỳ kê khai Quý 4/2026 trên cổng chính thức thuedientu.gdt.gov.vn hoặc ứng dụng eTax Mobile trước 31/01/2027.";
   } else {
-    document.getElementById("scamSender").value = "0981223344";
-    document.getElementById("scamText").value =
+    appState.scamSender = "0981223344";
+    appState.scamText =
       "MoMo Pro thông báo tài khoản Merchant sắp bị tạm khóa sinh trắc học. Bấm momo-verify.cc nhập mã OTP trong 15 phút để giữ ví.";
   }
+  const sEl = document.getElementById("scamSender");
+  const tEl = document.getElementById("scamText");
+  if (sEl) sEl.value = appState.scamSender;
+  if (tEl) tEl.value = appState.scamText;
 }
 
 async function submitMessageScan() {
+  const senderVal = document.getElementById("scamSender")?.value || "";
+  const textVal = document.getElementById("scamText")?.value || "";
+  appState.scamSender = senderVal;
+  appState.scamText = textVal;
   const payload = {
-    sender_info: document.getElementById("scamSender").value,
-    message_text: document.getElementById("scamText").value,
+    sender_info: senderVal,
+    message_text: textVal,
     channel: "zalo_sms",
   };
   const { ok, data } = await apiRequest("/api/v1/shield/message-check", {
@@ -2875,7 +3313,7 @@ function renderStaffPhone() {
         <div class="sheet-kv"><span>Đơn gốc</span><strong>${rv.original_entry_id ? "#" + esc(rv.original_entry_id) : "Không gắn đơn"}</strong></div>
         <div class="sheet-kv"><span>Số tiền hoàn</span><strong style="color:var(--momo-magenta);font-size:15px">${fmtVnd(rv.amount)}</strong></div>
         <div class="sheet-kv"><span>Nguồn nhận</span><strong>${esc(channelLabelVi(rv.refund_channel))}${rv.dest_account_number ? " · " + esc(rv.dest_account_number) : ""}</strong></div>
-        <div class="sheet-kv"><span>Thiết bị phiên</span><strong>${esc(rv.device_id)}</strong></div>
+        <div class="sheet-kv"><span>Ca &amp; Giờ / Thiết bị</span><strong>${esc(rv.shift_name)} · ${esc(rv.entry_time)} · ${esc(rv.device_id)}</strong></div>
         <div class="sheet-kv"><span>Lý do</span><strong>${esc(rv.refund_reason || "Theo yêu cầu khách")}</strong></div>
       </div>
       <div class="btn-row" style="margin-top:10px">
@@ -2898,7 +3336,14 @@ function renderStaffPhone() {
 
     refundCardInner = `
       <h3 class="card-h" style="margin-bottom:4px">Yêu cầu hoàn tiền đơn</h3>
-      <div class="muted-sm">Chọn đơn và nhập số tiền cần hoàn. Nguồn nhận và thiết bị lấy tự động từ đơn gốc.</div>
+      <div class="muted-sm">Chọn đơn và nhập số tiền cần hoàn, hoặc chọn nhanh mẫu tình huống để kiểm tra lá chắn POS.</div>
+      <div class="quick-chips" style="margin:6px 0 8px">
+        <button class="qchip" type="button" onclick="presetStaffRefund('s10_partial')">Hoàn 1 phần (#10)</button>
+        <button class="qchip" type="button" onclick="presetStaffRefund('s8_exceed')">Hoàn vượt đơn (#8)</button>
+        <button class="qchip" type="button" onclick="presetStaffRefund('s9_smurf')">Hoàn gần 500k (#9)</button>
+        <button class="qchip" type="button" onclick="presetStaffRefund('mule')">Bẫy lệch nguồn (Mule)</button>
+        ${st.testOverride ? `<button class="qchip" type="button" onclick="resetStaffRefundFlow()">↺ Mặc định ca</button>` : ""}
+      </div>
       ${blockedBox}
       <div class="field"><label>Chọn đơn gốc</label><select id="stRefOrd" class="input" onchange="onSelectStaffOrder(this.value)">${orderOpts}</select></div>
       <div class="sheet-summary-box" style="margin:6px 0 10px;padding:8px 10px">
@@ -3032,10 +3477,20 @@ function onSelectStaffOrder(orderId) {
   renderStaffPhone();
 }
 
+function getCurrentShiftAndTime() {
+  const now = new Date();
+  const hhNum = now.getHours();
+  const hh = String(hhNum).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const shift_name = hhNum < 12 ? "Ca sáng" : hhNum < 18 ? "Ca chiều" : "Ca tối";
+  return { shift_name, entry_time: `${hh}:${mm}` };
+}
+
 function presetStaffRefund(mode) {
   const orders = appState.staffShift?.orders || [];
-  const qrOrd = orders.find((o) => o.channel === "momo_qr" && (o.remaining_refundable ?? o.amount) > 0) || orders[0];
-  const bigOrd = orders.find((o) => Number(o.amount) >= 500000 && (o.remaining_refundable ?? o.amount) >= 200000) || qrOrd;
+  const nonCashOrd = orders.find((o) => o.channel !== "cash" && Number(o.remaining_refundable ?? o.amount) > 0) || orders[0];
+  const bigOrd = orders.find((o) => Number(o.amount) >= 500000 && Number(o.remaining_refundable ?? o.amount) >= 200000) || nonCashOrd;
+  const smurfOrd = orders.find((o) => Number(o.remaining_refundable ?? o.amount) >= 490000) || null;
   const st = appState.staffRefundState;
   st.step = "form";
   st.blockedError = null;
@@ -3045,43 +3500,52 @@ function presetStaffRefund(mode) {
     st.amount = String(Math.min(200000, Number(bigOrd.remaining_refundable ?? bigOrd.amount)));
     st.reason = "Khách hủy 2 phần trong đơn combo nhóm";
     st.testOverride = null;
-  } else if (mode === "s8_exceed" && qrOrd) {
-    const rem = Number(qrOrd.remaining_refundable ?? qrOrd.amount ?? 185000);
-    st.orderId = String(qrOrd.id);
+  } else if (mode === "s8_exceed" && nonCashOrd) {
+    const rem = Number(nonCashOrd.remaining_refundable ?? nonCashOrd.amount ?? 185000);
+    st.orderId = String(nonCashOrd.id);
     st.amount = String(rem + 150000);
     st.reason = "Thử hoàn vượt số còn lại";
     st.testOverride = null;
   } else if (mode === "s9_smurf") {
-    st.orderId = "";
-    st.amount = "480000";
+    const nearCount = (appState.staffShift?.refunds || []).filter((r) => {
+      const a = Number(r.amount || 0);
+      return a >= 350000 && a <= 499999;
+    }).length;
+    st.orderId = smurfOrd ? String(smurfOrd.id) : "";
+    st.amount = nearCount >= 1 ? "490000" : "485000";
     st.reason = "Hoàn gần 500k liên tiếp";
     st.testOverride = {
-      allowBlankOrder: true,
-      refund_channel: "bank_transfer",
-      dest_account_number: "0909888777",
+      allowBlankOrder: !smurfOrd,
+      refund_channel: smurfOrd ? smurfOrd.channel : "bank_transfer",
+      dest_account_number: smurfOrd ? (smurfOrd.channel === "cash" ? "0909888777" : smurfOrd.account_number || "") : "0909888777",
       device_id: "POS_LA_CA_DEM",
+      shift_name: "Ca tối",
+      entry_time: "22:25",
     };
-  } else if (mode === "mule" && qrOrd) {
-    st.orderId = String(qrOrd.id);
-    st.amount = String(qrOrd.remaining_refundable ?? qrOrd.amount);
+  } else if (mode === "mule" && nonCashOrd) {
+    st.orderId = String(nonCashOrd.id);
+    st.amount = String(nonCashOrd.remaining_refundable ?? nonCashOrd.amount);
     st.reason = "Khách nhờ hoàn sang tài khoản khác";
     st.testOverride = {
       allowBlankOrder: false,
       refund_channel: "bank_transfer",
       dest_account_number: "998877665544",
       device_id: "POS_LA_CA_DEM",
+      shift_name: "Ca tối",
+      entry_time: "22:25",
     };
   }
   renderStaffPhone();
 }
 
 async function submitStaffSale() {
+  const liveClock = getCurrentShiftAndTime();
   const payload = {
     amount: Number(document.getElementById("stSaleAmt").value || 0),
     channel: document.getElementById("stSaleCh").value,
     counterparty: document.getElementById("stSaleCust").value,
     note: document.getElementById("stSaleNote").value,
-    shift_name: "Ca tối",
+    shift_name: liveClock.shift_name,
     device_id: "POS_CHINH_01",
   };
   const { ok, data } = await apiRequest("/api/v1/staff/sales", {
@@ -3106,6 +3570,7 @@ function reviewStaffRefundAction() {
   const ovr = st.testOverride;
   if (!ord && !ovr?.allowBlankOrder) return showToast("Vui lòng chọn đơn gốc.");
 
+  const liveClock = getCurrentShiftAndTime();
   st.orderId = ord ? String(ord.id) : "";
   st.amount = String(amtNum);
   st.reason = reasonVal || "Theo yêu cầu khách";
@@ -3116,11 +3581,12 @@ function reviewStaffRefundAction() {
     refund_channel: ovr?.refund_channel || (ord ? ord.channel : "bank_transfer"),
     dest_account_number: ovr?.dest_account_number ?? (ord ? ord.account_number || "" : ""),
     refund_reason: st.reason,
-    shift_name: "Ca tối",
+    shift_name: ovr?.shift_name || liveClock.shift_name,
     device_id: ovr?.device_id || "POS_CHINH_01",
-    entry_time: "22:15",
+    entry_time: ovr?.entry_time || liveClock.entry_time,
   };
   st.step = "review";
+  st.idempotencyKey = newIdempotencyKey("ref");
   renderStaffPhone();
 }
 
@@ -3131,6 +3597,7 @@ async function submitStaffRefundAction() {
 
   const { ok, data } = await apiRequest("/api/v1/staff/refunds", {
     method: "POST",
+    headers: { "X-Idempotency-Key": st.idempotencyKey || newIdempotencyKey("ref") },
     body: JSON.stringify(payload),
   });
   if (!ok) {
@@ -3310,7 +3777,7 @@ function renderConsumerPhone() {
             ${appState.hideBalance ? "👁️ Hiện" : "🙈 Ẩn"}
           </button>
         </div>
-        <div style="font-size:22px;font-weight:800;color:var(--momo-magenta);margin:6px 0 0">${balDisplay}</div>
+        <div id="consumerBalVal" style="font-size:22px;font-weight:800;color:var(--momo-magenta);margin:6px 0 0">${balDisplay}</div>
       </div>
 
       ${tabBody}
@@ -3403,7 +3870,7 @@ async function enterAuthenticatedShell() {
     appState.ownerTab = "cfo";
     appState.selectedPayableGroup = "all";
     appState.cfoDebtTab = "payables";
-    await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit()]);
+    await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary()]);
     appState.lastUpdatedAt = new Date();
     appState.lastSyncMs = Date.now();
     renderOwnerPhone();
@@ -3412,7 +3879,7 @@ async function enterAuthenticatedShell() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
-    refreshOwnerData(true);
+    refreshOwnerData(false);
   }
 });
 

@@ -17,7 +17,7 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg2://moni:moni_dev_password@db:5432/moni_merchant
-      JWT_SECRET_KEY: change-me-in-production-env
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a strong JWT_SECRET_KEY (>=32 chars) in .env or host environment}
     depends_on:
       - db
 

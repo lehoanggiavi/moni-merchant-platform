@@ -1,0 +1,367 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage[vietnamese]{babel}
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{tcolorbox}
+\usepackage{hyperref}
+
+\geometry{top=1.8cm,bottom=1.8cm,left=1.9cm,right=1.9cm}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist[itemize]{leftmargin=1.4em,itemsep=2pt,topsep=2pt}
+\setlist[enumerate]{leftmargin=1.5em,itemsep=3pt,topsep=3pt}
+
+\definecolor{MoMoPink}{HTML}{A50064}
+\definecolor{SafeGreen}{HTML}{047857}
+\definecolor{WarnAmber}{HTML}{B45309}
+\definecolor{HoldRed}{HTML}{B91C1C}
+\definecolor{InfoBlue}{HTML}{1D4ED8}
+\definecolor{SoftBg}{HTML}{F8FAFC}
+\definecolor{SoftPink}{HTML}{FDF2F8}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=MoMoPink,
+    urlcolor=MoMoPink,
+    pdftitle={Hướng dẫn thao tác từng bước chức năng An toàn — Moni Merchant Platform}
+}
+
+\newtcolorbox{rulebox}[1]{
+    colback=SoftBg,
+    colframe=MoMoPink,
+    boxrule=0.8pt,
+    arc=3pt,
+    left=8pt,
+    right=8pt,
+    top=6pt,
+    bottom=6pt,
+    title={\textbf{#1}},
+    fonttitle=\bfseries\color{white},
+    coltitle=white,
+    colbacktitle=MoMoPink
+}
+
+\newtcolorbox{checknote}{
+    colback=SoftPink,
+    colframe=MoMoPink!45,
+    boxrule=0.5pt,
+    arc=2pt,
+    left=8pt,
+    right=8pt,
+    top=5pt,
+    bottom=5pt
+}
+
+\newcommand{\btn}[1]{\textbf{[#1]}}
+\newcommand{\tab}[1]{\textbf{``#1''}}
+\newcommand{\fld}[1]{\textit{#1}}
+\newcommand{\val}[1]{\texttt{#1}}
+\newcommand{\badge}[2]{\textcolor{#1}{\textbf{#2}}}
+
+\title{\textbf{\color{MoMoPink}Hướng dẫn thao tác kiểm thử từng bước}\\
+\large Chức năng An toàn -- Moni Merchant Platform (Liên thông Dòng tiền CFO -- POS -- Admin MoMo)}
+\date{Cập nhật: 02/12/2026}
+
+\begin{document}
+\maketitle
+\vspace{-1.2em}
+
+Tài liệu này hướng dẫn thao tác \textbf{từng bước một} theo đúng trình tự trên giao diện thật, đi từ tab \tab{Dòng tiền} sang \tab{An toàn}, tiếp đến \tab{Quầy POS}, \tab{Quét tin nhắn} và cổng \texttt{/admin}.
+
+\section{Chuẩn bị \& Bản đồ lộ trình}
+
+\subsection{Tài khoản và dữ liệu nền (Mộc Specialty Café)}
+\begin{tabularx}{\textwidth}{@{}llXl@{}}
+\toprule
+\textbf{Cổng} & \textbf{Đường dẫn} & \textbf{Tài khoản thao tác} & \textbf{Mật khẩu} \\
+\midrule
+App Người dùng & \texttt{/} & Chủ quán F\&B: \val{owner@moc.vn} \newline Thu ngân POS: \val{staff@moc.vn} (hoặc bấm \btn{Giao quầy} ở góc trên phải) & \val{Moni@2026} \\
+\midrule
+Cổng Admin MoMo & \texttt{/admin} & Quản trị / Risk Ops: \val{admin@momo.vn} & \val{Admin@2026} \\
+\bottomrule
+\end{tabularx}
+
+\textbf{Mốc dữ liệu mẫu khi đăng nhập \val{owner@moc.vn}:}
+\begin{itemize}
+    \item \textbf{Ví Đối Tác:} \val{68.500.000đ} \textperiodcentered{} \textbf{Túi Thần Tài:} \val{42.000.000đ}.
+    \item \textbf{Hóa đơn đang chờ:} \val{NL-2611} (Cà Phê Đà Lạt Roastery -- \val{12.500.000đ} -- STK \val{190344556677} Techcombank -- Chủ TK \val{CONG TY CA PHE DA LAT}); \val{BB-2612} (\val{3.800.000đ}); \val{LUONG-11} (\val{9.200.000đ}); \val{MB-11} (Tiền Thuê Mặt Bằng Q.3 -- \val{15.000.000đ} -- kỳ \val{2026-11}).
+    \item \textbf{Hóa đơn đã trả trước đó:} \val{NL-2610} (Cà Phê Đà Lạt Roastery -- \val{11.500.000đ} -- kỳ \val{2026-11}); \val{MB-10} (Tiền Thuê Mặt Bằng Q.3 -- \val{15.000.000đ} -- kỳ \val{2026-10}).
+    \item \textbf{STK Nhãn Đỏ có sẵn trong mạng MoMo:} \val{999888777666}.
+\end{itemize}
+
+\begin{checknote}
+\textbf{Mẹo reset sạch trước mỗi chặng:} Bấm nút mũi tên xoay tròn \btn{Reset} ở góc trên bên phải màn hình Chủ quán (cạnh nút \btn{Giao quầy}) để khôi phục đúng số dư và danh sách hóa đơn mẫu ban đầu.
+\end{checknote}
+
+\subsection{Bốn chặng kiểm thử tuần tự}
+\begin{enumerate}
+    \item \textbf{Chặng 1 -- Từ \tab{Dòng tiền} ($\rightarrow$ \btn{+ Thêm khoản chi}) sang \tab{An toàn}:} Kịch bản \#1 (Trùng mã đã trả), \#2 vs \#4 (Trùng mờ vs Kỳ mới hợp lệ), Nhãn Đỏ toàn mạng, \#5 (Đổi STK lạ ngay lúc tạo).
+    \item \textbf{Chặng 2 -- Từ \tab{Dòng tiền} ($\rightarrow$ nút \btn{Thanh toán} trên hóa đơn có sẵn):} Kịch bản \#3 (Trả một phần hợp lệ), \#7 (Đòi vượt đơn \& giữ tranh chấp), \#5 (Đổi STK lạ + báo Admin), \#6 (Đổi ngân hàng cùng đơn vị) và lưu ý thuế tiền mặt $\ge$ 5 triệu.
+    \item \textbf{Chặng 3 -- Thao tác trong \tab{An toàn} \& Vòng khép \texttt{/admin}:} Hộp thư ngoài, Kiểm tra thủ công, Quét tin nhắn (\texttt{.apk}, eTax thật, OTP) và duyệt Nhãn Đỏ / Chính sách Thuế trên \texttt{/admin}.
+    \item \textbf{Chặng 4 -- Quầy POS (\btn{Giao quầy} / \val{staff@moc.vn}) $\leftrightarrow$ \tab{An toàn} $\rightarrow$ \tab{Quầy POS}:} Kịch bản \#10 (Hoàn 1 phần), \#8 (Hoàn vượt đơn), Bẫy lệch nguồn (Mule), \#9 (Chuỗi hoàn gần 500k) và \textbf{Khóa hoàn tiền POS}.
+\end{enumerate}
+
+% ==============================================================================
+\section{Chặng 1: Đi từ \tab{Dòng tiền} (\btn{+ Thêm khoản chi}) sang \tab{An toàn}}
+
+Mục tiêu của chặng này là kiểm chứng: mọi khoản phải trả mới thêm bên CFO đều được \textbf{tự động sàng lọc} trước khi cho phép chi tiền.
+
+\subsection{Bước 1.1 -- Kịch bản \#1: Chặn trả trùng mã hóa đơn đã thanh toán}
+\begin{enumerate}
+    \item Bấm \btn{Reset} (nếu cần), mở tab \tab{Dòng tiền} và xác nhận \textbf{Ví Đối Tác} đang ở mức \val{68.500.000đ}.
+    \item Tại card \tab{Các khoản phải trả (F\&B)}, bấm \btn{+ Thêm khoản chi} và nhập:
+    \begin{itemize}
+        \item \fld{Nhóm chi đặc thù:} giữ \val{Nguyên liệu}
+        \item \fld{Tên đối tác / Khoản phải trả:} \val{Cà Phê Đà Lạt Roastery}
+        \item \fld{Số tiền (đ):} \val{11500000}
+        \item \fld{Mã hóa đơn:} \val{NL-2610} \textit{(cố tình trùng mã đã trả)}
+        \item Các ô STK / Chủ TK / Ngân hàng: có thể để trống hoặc nhập đúng \val{190344556677} / \val{CONG TY CA PHE DA LAT} / \val{Techcombank}.
+    \end{itemize}
+    \item Bấm \btn{Lưu khoản phải trả}.
+    \item \textbf{Quan sát bên \tab{Dòng tiền}:}
+    \begin{itemize}
+        \item Toast báo \textit{``Đã lưu khoản phải trả -- Mục An toàn đang đánh dấu cần xác minh trước khi chi!''}.
+        \item Khoản \val{NL-2610} mới thêm mang nhãn \badge{HoldRed}{Giữ xác minh} và nút \btn{Xem \& xác minh}.
+        \item Bấm thử \btn{Xem \& xác minh} ngay tại \tab{Dòng tiền}: popup hiện cảnh báo đỏ \textit{``Hóa đơn này đã được thanh toán''} và chỉ cho bấm \btn{Hủy yêu cầu trùng} (khóa nút chuyển tiền). Đóng popup để sang tab An toàn xử lý.
+    \end{itemize}
+    \item \textbf{Sang tab \tab{An toàn} $\rightarrow$ \tab{Cần xử lý}:}
+    \begin{itemize}
+        \item Mục \tab{Việc cần bạn xác minh} hiện thẻ đỏ \textbf{Nghi trùng hóa đơn đã thanh toán (NL-2610)}.
+        \item Bấm \btn{Hủy yêu cầu trùng}.
+    \end{itemize}
+    \item \textbf{Điểm cần đối chiếu:} Ví Đối Tác vẫn nguyên \val{68.500.000đ}; mục \tab{Lịch sử xử lý gần đây} ghi nhận \badge{HoldRed}{Đã chặn}.
+\end{enumerate}
+
+\subsection{Bước 1.2 -- Kịch bản \#2 (Trùng mờ trong 10 ngày) vs \#4 (Chi định kỳ kỳ mới)}
+Hai bước dưới đây kiểm tra khả năng \textbf{phân biệt trùng hóa đơn trá hình với chi định kỳ hợp lệ} (không chặn oan).
+
+\textbf{A. Thử Kịch bản \#2 (Nghi trùng mờ -- đổi mã hóa đơn nhưng cùng NCC, cùng số tiền):}
+\begin{enumerate}
+    \item Ở \tab{Dòng tiền} $\rightarrow$ bấm \btn{+ Thêm khoản chi}, nhập:
+    \begin{itemize}
+        \item \fld{Tên đối tác:} \val{Cà Phê Đà Lạt Roastery} \textperiodcentered{} \fld{Số tiền:} \val{11500000}
+        \item \fld{Mã hóa đơn:} \val{NL-2610-RE} \textit{(khác mã với \val{NL-2610})}
+        \item \fld{Kỳ thanh toán:} để trống (hoặc nhập \val{2026-11}) \textperiodcentered{} \fld{Số TK:} \val{190344556677}
+    \end{itemize}
+    \item Bấm \btn{Lưu khoản phải trả} $\rightarrow$ sang \tab{An toàn} $\rightarrow$ \tab{Cần xử lý}.
+    \item \textbf{Điểm cần đối chiếu:} Thấy thẻ vàng \badge{WarnAmber}{Khoản trả giống hóa đơn đã thanh toán} (so sánh với \val{NL-2610} vừa trả gần đây). Khi mở chi tiết hoặc xử lý, hệ thống cho 2 lựa chọn rõ ràng: \btn{Hủy yêu cầu trùng} (nếu gửi nhầm) hoặc \btn{Xác nhận đợt mới} (nếu là lô hàng mới thật). Hãy chọn 1 trong 2 để dọn sạch hàng đợi trước khi thử bước B.
+\end{enumerate}
+
+\textbf{B. Thử Kịch bản \#4 (Chi định kỳ kỳ mới hợp lệ -- Hard Negative):}
+\begin{enumerate}
+    \item Ở \tab{Dòng tiền} $\rightarrow$ bấm \btn{+ Thêm khoản chi}, nhập:
+    \begin{itemize}
+        \item \fld{Nhóm chi:} \val{Mặt bằng} \textperiodcentered{} \fld{Tên đối tác:} \val{Tiền Thuê Mặt Bằng Q.3}
+        \item \fld{Số tiền:} \val{15000000} \textperiodcentered{} \fld{Mã hóa đơn:} \val{MB-12} \textperiodcentered{} \fld{Kỳ thanh toán:} \val{2026-12}
+        \item \fld{Số TK:} \val{007100223344} \textperiodcentered{} \fld{Chủ TK:} \val{TRAN HUU TAI} \textperiodcentered{} \fld{Ngân hàng:} \val{Vietcombank}
+    \end{itemize}
+    \item Bấm \btn{Lưu khoản phải trả} $\rightarrow$ bấm ngay \btn{Thanh toán} ở dòng \val{MB-12} vừa tạo.
+    \item \textbf{Điểm cần đối chiếu:} Dù giống hệt số tiền \val{15.000.000đ} của \val{MB-11} (\val{2026-11}) và \val{MB-10} (\val{2026-10}), vì \textbf{khác kỳ thanh toán} và đúng STK quen nên popup trả thẻ xanh \badge{SafeGreen}{Khoản chi định kỳ kỳ mới} (\texttt{ALLOW}), cho phép bấm \btn{Xác nhận thanh toán}. \textit{(Không cần bấm trả tiền nếu muốn giữ nguyên số dư để thử tiếp).}
+\end{enumerate}
+
+\subsection{Bước 1.3 -- Chặn STK dính Nhãn Đỏ toàn mạng MoMo}
+\begin{enumerate}
+    \item Ở \tab{Dòng tiền} $\rightarrow$ bấm \btn{+ Thêm khoản chi}, nhập:
+    \begin{itemize}
+        \item \fld{Tên đối tác:} \val{NCC Thiết Bị Pha Chế} \textperiodcentered{} \fld{Số tiền:} \val{4500000}
+        \item \fld{Số TK nhận:} \val{999888777666} \textit{(STK Nhãn Đỏ đã duyệt trên hệ thống)}
+    \end{itemize}
+    \item Bấm \btn{Lưu khoản phải trả}.
+    \item \textbf{Điểm cần đối chiếu:}
+    \begin{itemize}
+        \item Bên \tab{Dòng tiền} khóa ngay hóa đơn ở trạng thái \badge{HoldRed}{Giữ xác minh}.
+        \item Sang \tab{An toàn} $\rightarrow$ \tab{Cần xử lý} thấy thẻ đỏ \textbf{Tài khoản bị chặn Nhãn Đỏ (999888777666)}. Khi mở chi tiết chỉ có nút \btn{Đã hiểu}, không thể xác minh để chuyển tiền.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Bước 1.4 -- Kịch bản \#5: Đổi sang STK người lạ ngay khi thêm khoản chi}
+\begin{enumerate}
+    \item Ở \tab{Dòng tiền} $\rightarrow$ bấm \btn{+ Thêm khoản chi}, nhập:
+    \begin{itemize}
+        \item \fld{Tên đối tác:} \val{Cà Phê Đà Lạt Roastery} \textperiodcentered{} \fld{Số tiền:} \val{5000000} \textperiodcentered{} \fld{Mã hóa đơn:} \val{NL-2699}
+        \item \fld{Số TK nhận:} \val{998811223344} \textperiodcentered{} \fld{Chủ TK:} \val{NGUYEN VAN BAO} \textperiodcentered{} \fld{Ngân hàng:} \val{MB Bank}
+    \end{itemize}
+    \item Bấm \btn{Lưu khoản phải trả}.
+    \item \textbf{Điểm cần đối chiếu (quan trọng cho CFO):}
+    \begin{itemize}
+        \item Hóa đơn \val{NL-2699} bị giữ sang \badge{HoldRed}{Giữ xác minh}, sang \tab{An toàn} hiện thẻ \textbf{Người nhận đã thay đổi} kèm \val{STK nghi vấn: 998811223344 \textperiodcentered{} NGUYEN VAN BAO}.
+        \item Quay lại \tab{Dòng tiền} xem card \tab{Dự báo khả dụng 14 ngày tới} và \tab{Tiền thảnh thơi}: khoản \val{5.000.000đ} \textbf{vẫn được tính là nghĩa vụ phải trả} (nguyên tắc không làm biến mất nợ khỏi dự báo khi đang giữ xác minh).
+    \end{itemize}
+\end{enumerate}
+
+% ==============================================================================
+\section{Chặng 2: Đi từ \tab{Dòng tiền} (nút \btn{Thanh toán} trên hóa đơn có sẵn)}
+
+Trước khi bắt đầu Chặng 2, bấm \btn{Reset} ở góc trên bên phải để đưa dữ liệu về chuẩn (\val{NL-2611} còn nguyên \val{12.500.000đ}, Ví \val{68.500.000đ}).
+
+\subsection{Bước 2.1 -- Kịch bản \#3: Thanh toán một phần hợp lệ (Hard Negative)}
+\begin{enumerate}
+    \item Mở tab \tab{Dòng tiền}, tìm hóa đơn \val{NL-2611} (\val{Cà Phê Đà Lạt Roastery} -- \val{12.500.000đ}), bấm \btn{Thanh toán}.
+    \item Trong popup \tab{Thanh toán hóa đơn}, bấm \btn{Sửa số tiền}, đổi từ \val{12500000} thành \val{6000000} rồi bấm \btn{Kiểm tra lại}.
+    \item \textbf{Quan sát kết quả:} Popup hiện thẻ xanh \badge{SafeGreen}{Thanh toán một phần hợp lệ} (khớp STK quen \val{190344556677}).
+    \item Bấm \btn{Xác nhận thanh toán 6.000.000đ}.
+    \item \textbf{Điểm cần đối chiếu:}
+    \begin{itemize}
+        \item Biên nhận hiện \textit{Còn phải trả trên hóa đơn: \val{6.500.000đ}}, \textit{Số dư Ví còn lại: \val{62.500.000đ}}.
+        \item Danh sách ở \tab{Dòng tiền} giữ nguyên cùng một hóa đơn \val{NL-2611} với dòng \textit{Đã trả 6tr / 12,5tr \textperiodcentered{} Còn lại 6,5tr}.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Bước 2.2 -- Kịch bản \#7: Đòi vượt giá trị xác nhận \& Giữ phần tranh chấp}
+\begin{enumerate}
+    \item Trên chính hóa đơn \val{NL-2611} (đang còn \val{6.500.000đ}), bấm \btn{Thanh toán}.
+    \item Bấm \btn{Sửa số tiền}, nhập \val{9000000} (vượt \val{+2.500.000đ} so với phần còn lại trên sổ) rồi bấm \btn{Kiểm tra lại}.
+    \item \textbf{Quan sát kết quả:} Popup hiện thẻ vàng \badge{WarnAmber}{Số tiền yêu cầu vượt giá trị hóa đơn}: \textit{Hóa đơn chỉ xác nhận còn 6.500.000đ, nhưng yêu cầu trả 9.000.000đ (chênh 2.500.000đ)}.
+    \item Bấm \btn{Trả đúng 6.500.000đ}.
+    \item \textbf{Điểm cần đối chiếu sau khi trả:}
+    \begin{itemize}
+        \item Ví Đối Tác trừ đúng \val{6.500.000đ} (còn \val{56.000.000đ}), \textbf{không} tự ý trả phần \val{2.500.000đ} vượt đơn.
+        \item Trên \tab{Dòng tiền}, hóa đơn \val{NL-2611} dù đã trả xong phần hợp lệ vẫn gắn tag \badge{WarnAmber}{Tranh chấp +2,5tr}.
+        \item Sang \tab{An toàn} $\rightarrow$ \tab{Cần xử lý}: thẻ \textbf{Khoản chênh lệch đang tranh chấp} vẫn tồn tại với 2 nút giải quyết tường minh: \btn{Từ chối phần vượt (đóng)} hoặc \btn{Đã có chứng từ \textperiodcentered{} Trả phần vượt}. Hãy thử 1 trong 2 nút để kiểm chứng phần tranh chấp đóng lại sạch sẽ.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Bước 2.3 -- Kịch bản \#5: Giả mạo đổi STK lạ khi thanh toán \& Vòng giữ -- mở lại}
+\begin{enumerate}
+    \item Bấm \btn{Reset} để khôi phục \val{NL-2611} (\val{12.500.000đ}). Tại \tab{Dòng tiền}, bấm \btn{Thanh toán} ở dòng \val{NL-2611}.
+    \item Bấm \btn{Thay đổi người nhận}, sửa các ô:
+    \begin{itemize}
+        \item \fld{Số tài khoản nhận:} \val{998811223344} \textperiodcentered{} \fld{Chủ tài khoản:} \val{NGUYEN VAN BAO} \textperiodcentered{} \fld{Ngân hàng:} \val{MB Bank}
+        \item \fld{Tin nhắn / yêu cầu:} \val{Tài khoản công ty đang bảo trì, chuyển gấp trong 15 phút sang STK cá nhân mới!}
+    \end{itemize}
+    \item Bấm \btn{Kiểm tra lại}.
+    \item \textbf{Quan sát kết quả:} Popup chuyển sang thẻ đỏ \badge{HoldRed}{Người nhận đã thay đổi}.
+    \item Bấm \btn{Giữ lại chờ xác minh} rồi quay lại \tab{Dòng tiền} và \tab{An toàn}:
+    \begin{itemize}
+        \item \val{NL-2611} chuyển sang \badge{HoldRed}{Giữ xác minh} nhưng \textbf{vẫn nằm trong tổng phải trả và dự báo 14 ngày}.
+        \item Mở lại \val{NL-2611} từ \tab{An toàn} $\rightarrow$ \btn{Xem chi tiết hóa đơn} (hoặc \btn{Xem cách xác minh}): kiểm tra hệ thống \textbf{vẫn giữ nguyên STK nghi vấn \val{998811223344} / \val{NGUYEN VAN BAO}} để chủ quán đối chiếu với STK cũ \val{190344556677}.
+    \end{itemize}
+    \item Kiểm tra cả 2 nhánh xử lý:
+    \begin{itemize}
+        \item \textbf{Nhánh A (Báo lừa đảo lên MoMo):} Trong màn \tab{Cách xác minh người nhận}, bấm \btn{Báo nghi lừa đảo} để đẩy STK \val{998811223344} lên cổng \texttt{/admin}.
+        \item \textbf{Nhánh B (Hủy yêu cầu giả, trả về TK cũ):} Mở lại \val{NL-2611} $\rightarrow$ bấm dòng chữ \btn{Bỏ yêu cầu mới \textperiodcentered{} Dùng TK cũ đã lưu (190344556677)}. Hóa đơn được mở khóa về đúng STK gốc ban đầu mà không bị nhiễm STK giả vào hồ sơ NCC.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Bước 2.4 -- Kịch bản \#6: Nhà cung cấp đổi ngân hàng cùng tên đơn vị}
+\begin{enumerate}
+    \item Bấm \btn{Thanh toán} trên \val{NL-2611} (lúc này đang ở STK gốc \val{190344556677}).
+    \item Bấm \btn{Thay đổi người nhận}, sửa:
+    \begin{itemize}
+        \item \fld{Số tài khoản nhận:} \val{102938475601} \textperiodcentered{} \fld{Ngân hàng:} \val{ACB}
+        \item \fld{Chủ tài khoản:} giữ nguyên \val{CONG TY CA PHE DA LAT}
+        \item \fld{Tin nhắn:} để trống hoặc ghi \val{Công ty mở thêm tài khoản ACB, vẫn cùng pháp nhân.} \textit{(không có từ khóa ép chuyển gấp)}.
+    \end{itemize}
+    \item Bấm \btn{Kiểm tra lại}.
+    \item \textbf{Quan sát kết quả:} Popup hiện thẻ vàng \badge{WarnAmber}{Nhà cung cấp dùng tài khoản ngân hàng mới}: \textit{``Khoản trả 12.500.000đ dùng số tài khoản mới nhưng cùng tên đơn vị. Hãy xác minh qua kênh liên hệ cũ trước khi chuyển.''}
+    \item Bấm \btn{Xem cách xác minh}:
+    \begin{itemize}
+        \item Đối chiếu phần \textit{Lịch sử đã lưu} (\val{190344556677}) với \textit{Yêu cầu lần này} (\val{102938475601 \textperiodcentered{} ACB}).
+        \item Nút \btn{Xem lại giao dịch} bị khóa mờ cho tới khi tích đủ \textbf{2 ô cam kết} (đã gọi/nhắn qua số liên hệ cũ + đã đối chiếu tên chủ TK và số tiền).
+        \item Tích đủ 2 ô $\rightarrow$ \btn{Xem lại giao dịch} $\rightarrow$ \btn{Xác nhận thanh toán 12.500.000đ} (lúc này STK mới mới được lưu vào hồ sơ NCC và thanh toán đúng 1 lần).
+    \end{itemize}
+\end{enumerate}
+
+\begin{checknote}
+\textbf{Lưu ý nghiệp vụ cho Kịch bản \#6:} Trùng tên đơn vị \textbf{không} có nghĩa là không thể làm giả (tài khoản cá nhân có thể trùng họ tên, công ty giả có thể đặt tên gần giống hoặc sửa chữ trên tin nhắn). Vì vậy app chỉ hạ từ \texttt{HOLD} xuống \texttt{CAUTION} để tránh chặn nhầm khi NCC đổi ngân hàng thật, tuyệt đối không tự \texttt{ALLOW} và vẫn chặn \texttt{409} nếu gọi API trả tiền trực tiếp khi chưa xác minh.
+\end{checknote}
+
+\subsection{Bước 2.5 -- Lưu ý Thuế (NĐ 68/2026) khi thanh toán tiền mặt \texorpdfstring{$\ge$}{>=} 5.000.000đ}
+\begin{enumerate}
+    \item Mở \btn{Thanh toán} trên một hóa đơn hợp lệ $\ge$ 5 triệu (vd. \val{LUONG-11} \val{9.200.000đ} hoặc \val{MB-11} \val{15.000.000đ} sau khi đã có lịch sử).
+    \item Bấm \btn{Thay đổi người nhận} $\rightarrow$ đổi \fld{Kênh thanh toán} thành \val{Tiền mặt} $\rightarrow$ \btn{Kiểm tra lại}.
+    \item \textbf{Điểm cần đối chiếu:} Giao dịch vẫn \badge{SafeGreen}{Khớp hồ sơ} (\texttt{ALLOW}) nhưng hiện hộp cảnh báo vàng về \textbf{chứng từ thuế}: \textit{khoản chi tiền mặt $\ge$ 5.000.000đ dù an toàn vẫn cần thanh toán không dùng tiền mặt để đủ điều kiện chứng từ thuế}.
+\end{enumerate}
+
+% ==============================================================================
+\section{Chặng 3: Trong tab \tab{An toàn} \& Vòng khép với \texttt{/admin}}
+
+\subsection{Bước 3.1 -- Hộp thư ngoài \& Kiểm tra giao dịch thủ công (\tab{Cần xử lý})}
+\begin{itemize}
+    \item \textbf{Hộp thư giả lập bên ngoài:} Card \tab{Yêu cầu mới NCC \& bên ngoài gửi tới} gom 5 nút kích hoạt nhanh (\btn{Mở \& kiểm tra} / \btn{Mở \& quét}) tương ứng đúng 5 tình huống: Đổi STK (\#5), Nhắc trùng mã (\#1), Thu vượt +2,5tr (\#7), Đổi NH cùng pháp nhân (\#6) và Tin nhắn giả Chi cục Thuế (\texttt{.apk}). Dùng để demo nhanh trong 1 lần bấm.
+    \item \textbf{Kiểm tra giao dịch thủ công:} Cuối trang \tab{Cần xử lý}, bấm \btn{Mở tiện ích} để thử kiểm tra một khoản chuyển ngoài sổ chờ (vd. chọn \textit{``Giao dịch mới ngoài sổ chờ''}, nhập đối tác mới + lời hối thúc ``chuyển gấp trong 15 phút'' $\rightarrow$ kích hoạt \textbf{DIGITAL PAUSE 15s}).
+\end{itemize}
+
+\subsection{Bước 3.2 -- Quét tin nhắn Thuế / Ngân hàng (Subtab \tab{Quét tin nhắn})}
+\begin{enumerate}
+    \item Mở \tab{An toàn} $\rightarrow$ \tab{Quét tin nhắn}.
+    \item \textbf{Ca lừa đảo (\texttt{.apk} / giả Thuế):} Bấm chip \btn{Mẫu giả Thuế + .apk} $\rightarrow$ \btn{Kiểm tra \& đối chiếu sổ quán}.
+    \begin{itemize}
+        \item Kết quả trả \badge{HoldRed}{HOLD}: chỉ rõ link \texttt{.apk}, tên miền lạ ngoài \texttt{.gov.vn}, và yêu cầu chuyển vào STK \val{999888777666}.
+        \item Khung \tab{Đối chiếu dữ liệu thật của quán} hiển thị doanh thu ước tính năm so với ngưỡng thuế 1 tỷ và số hóa đơn công nợ thực tế tại quán.
+        \item Bấm \btn{Báo cáo tin nhắn lừa đảo} để lưu phản hồi gian lận.
+    \end{itemize}
+    \item \textbf{Ca hợp lệ (Hard Negative):} Bấm chip \btn{Mẫu eTax thật} $\rightarrow$ \btn{Kiểm tra \& đối chiếu sổ quán} $\rightarrow$ trả thẻ xanh \badge{SafeGreen}{ALLOW} (\textit{Tin nhắn hợp lệ từ kênh chính thống}).
+    \item \textbf{Ca đòi OTP / khóa sinh trắc học:} Bấm chip \btn{Mẫu giả Bank đòi OTP} $\rightarrow$ \btn{Kiểm tra \& đối chiếu sổ quán} $\rightarrow$ trả \badge{HoldRed}{HOLD}.
+\end{enumerate}
+
+\subsection{Bước 3.3 -- Kiểm tra liên thông trên Cổng Admin MoMo (\texttt{/admin})}
+Mở tab trình duyệt mới vào \texttt{/admin}, đăng nhập \val{admin@momo.vn} / \val{Admin@2026}:
+\begin{enumerate}
+    \item \textbf{Luồng Xử lý Rủi ro \& ML:} Xem các sự kiện \texttt{HOLD}/\texttt{CAUTION}/\texttt{ALLOW} vừa thao tác bên Chủ quán hiển thị trực tiếp, kiểm tra bộ đếm \textbf{Đang HOLD} và dùng bộ lọc theo cửa hàng / quyết định / kịch bản.
+    \item \textbf{Duyệt Nhãn Đỏ Toàn Mạng:} Nếu ở Bước 2.3 hoặc Bước 3.2 bạn đã báo STK lạ (vd. \val{998811223344}), sang mục \tab{Duyệt Nhãn Đỏ Toàn Mạng} và bấm \btn{Duyệt Nhãn Đỏ Toàn Mạng}.
+    \begin{itemize}
+        \item Quay lại app Chủ quán (\texttt{/}), thử thêm hóa đơn hoặc mở hóa đơn có STK \val{998811223344}: hóa đơn bị chặn ngay bởi Nhãn Đỏ toàn mạng (kể cả qua API thanh toán trực tiếp).
+    \end{itemize}
+    \item \textbf{Chính sách Thuế 2026:} Đổi \fld{Trần chi tiền mặt hợp lệ} hoặc \fld{Ngưỡng miễn thuế} $\rightarrow$ bấm \btn{Lưu \& Áp dụng toàn mạng} rồi quay lại quán kiểm tra cảnh báo thuế cập nhật ngay.
+\end{enumerate}
+
+% ==============================================================================
+\section{Chặng 4: Quầy POS (\btn{Giao quầy}) \texorpdfstring{$\leftrightarrow$}{<->} \tab{An toàn} \texorpdfstring{$\rightarrow$}{->} \tab{Quầy POS}}
+
+Bấm \btn{Reset} (nếu cần), rồi bấm \btn{Giao quầy} ở góc trên bên phải màn hình Chủ quán (hoặc đăng nhập \val{staff@moc.vn} / \val{Moni@2026}).
+
+\subsection{Bước 4.1 -- Thao tác phía Thu ngân (4 kịch bản hoàn tiền)}
+\begin{enumerate}
+    \item \textbf{Kịch bản \#10 -- Hoàn một phần hợp lệ (Hard Negative):}
+    \begin{itemize}
+        \item Trong card \tab{Yêu cầu hoàn tiền đơn}, bấm chip \btn{Hoàn 1 phần (\#10)} (tự chọn đơn combo lớn và điền số tiền nhỏ hơn phần còn lại, đúng nguồn MoMo QR của đơn gốc).
+        \item Bấm \btn{Xem lại yêu cầu hoàn} $\rightarrow$ \btn{Xác nhận hoàn tiền}.
+        \item \textbf{Đối chiếu:} Cho hoàn thành công, hiện biên nhận với \textit{Tổng đã hoàn của đơn} và \textit{Còn có thể hoàn} giảm tương ứng.
+    \end{itemize}
+    \item \textbf{Kịch bản \#8 -- Chặn hoàn vượt giá trị còn lại của đơn:}
+    \begin{itemize}
+        \item Bấm \btn{Tạo yêu cầu hoàn mới} (nếu đang ở màn biên nhận) $\rightarrow$ bấm chip \btn{Hoàn vượt đơn (\#8)} $\rightarrow$ \btn{Xem lại yêu cầu hoàn} $\rightarrow$ \btn{Xác nhận hoàn tiền}.
+        \item \textbf{Đối chiếu:} Hệ thống \textbf{chặn ngay}, hiện hộp báo đỏ ngay tại quầy (\textit{Yêu cầu hoàn vượt quá số tiền còn lại}) và đẩy cảnh báo về Chủ quán.
+    \end{itemize}
+    \item \textbf{Bẫy lệch nguồn (Mule-Trap):}
+    \begin{itemize}
+        \item Bấm chip \btn{Bẫy lệch nguồn (Mule)} (đơn gốc khách trả qua MoMo QR, nhưng yêu cầu hoàn sang tài khoản ngân hàng khác \val{998877665544} trên thiết bị lạ) $\rightarrow$ \btn{Xem lại yêu cầu hoàn} $\rightarrow$ \btn{Xác nhận hoàn tiền}.
+        \item \textbf{Đối chiếu:} Bị \textbf{chặn ngay} với cảnh báo \textit{Hoàn tiền khác nguồn khách đã trả}.
+    \end{itemize}
+    \item \textbf{Kịch bản \#9 -- Chuỗi hoàn tiền gần 500k (XGBoost + TreeSHAP):}
+    \begin{itemize}
+        \item Bấm chip \btn{Hoàn gần 500k (\#9)} (tự điền \val{485.000đ} trên thiết bị \val{POS\_LA\_CA\_DEM}) $\rightarrow$ \btn{Xem lại yêu cầu hoàn} $\rightarrow$ \btn{Xác nhận hoàn tiền}.
+        \item Lặp lại thao tác chip \btn{Hoàn gần 500k (\#9)} thêm 1--2 lần (lần sau tự đổi sang \val{490.000đ}).
+        \item \textbf{Đối chiếu:} Chuỗi hoàn liên tiếp gần ngưỡng 500k trên thiết bị lạ bị mô hình ML + luật nâng lên mức cảnh báo/chặn và ghi giải thích \textbf{TreeSHAP} sang cổng \texttt{/admin}.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Bước 4.2 -- Thao tác phía Chủ quán (\tab{An toàn} \texorpdfstring{$\rightarrow$}{->} \tab{Quầy POS})}
+Đăng nhập lại \val{owner@moc.vn} (bấm \btn{Thoát} ở màn Thu ngân $\rightarrow$ chọn lại Chủ quán F\&B), vào \tab{An toàn} $\rightarrow$ \tab{Quầy POS}:
+\begin{enumerate}
+    \item \textbf{Duyệt các lượt hoàn bị gắn cờ:} Trong mục \tab{Hoàn tiền cần chú ý tại quầy}, xem các cảnh báo vừa phát sinh từ Thu ngân rồi bấm \btn{Xác nhận hợp lệ} hoặc \btn{Xác nhận bất thường} (nếu bất thường và có STK đích, hệ thống tự đẩy lên hàng đợi Nhãn Đỏ của Admin).
+    \item \textbf{Kiểm thử Khóa hoàn tiền POS:}
+    \begin{itemize}
+        \item Bấm \btn{Bật khóa} ở thẻ \tab{Khóa hoàn tiền quầy POS}.
+        \item Bấm \btn{Giao quầy} sang màn Thu ngân: thấy dải trạng thái chuyển đỏ \textit{``Chủ quán đang khóa hoàn tiền tại quầy''}. Thử hoàn một đơn hợp lệ (\#10) $\rightarrow$ bị chặn ngay bằng lỗi 403 (\textit{Chủ quán đã bật Khóa hoàn tiền POS}).
+        \item Quay lại Chủ quán bấm \btn{Mở khóa} để khôi phục hoạt động quầy.
+    \end{itemize}
+\end{enumerate}
+
+\begin{rulebox}{4 nguyên tắc cốt lõi cần thấy đúng ở mọi bước kiểm thử}
+\begin{enumerate}
+    \item \textbf{Giữ xác minh không làm mất công nợ:} Hóa đơn \texttt{on\_hold\_verification} vẫn nằm trong dự báo dòng tiền 14 ngày ở \tab{Dòng tiền} và bị chặn chi qua API trực tiếp (\texttt{409}).
+    \item \textbf{STK nghi vấn không tự thành STK tin cậy:} Hủy giữ về TK cũ hoặc chưa xác minh qua luồng An toàn thì STK mới không được lưu vào bộ nhớ NCC quen.
+    \item \textbf{An toàn chi $\neq$ Đủ chứng từ thuế:} Chi tiền mặt hợp lệ từ ngưỡng quy định trở lên vẫn nhận cảnh báo chứng từ theo NĐ 68/2026.
+    \item \textbf{Liên thông 2 chiều nhưng tách quyền:} Mọi sự kiện \texttt{HOLD}/\texttt{CAUTION} bên Quán đều đẩy về \texttt{/admin} kèm TreeSHAP; Thu ngân không chạm được Ví chủ, Chủ quán không vào được \texttt{/admin}.
+\end{enumerate}
+\end{rulebox}
+
+\end{document}

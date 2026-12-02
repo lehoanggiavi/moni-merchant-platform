@@ -1,7 +1,7 @@
 """Staff POS API router (Isolated shift view, sales, and audited refunds)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.orm import Session
 
 from backend.core.database import get_db
@@ -42,7 +42,9 @@ def create_pos_sale(
 @router.post("/refunds")
 def create_pos_refund(
     payload: StaffRefundCreateRequest,
+    x_idempotency_key: str = Header(default="", alias="X-Idempotency-Key"),
     user=Depends(require_roles("staff", "owner")),
     db: Session = Depends(get_db),
 ):
-    return submit_staff_refund(db, user, payload)
+    idem_key = x_idempotency_key.strip() if isinstance(x_idempotency_key, str) else ""
+    return submit_staff_refund(db, user, payload, idempotency_key=idem_key)

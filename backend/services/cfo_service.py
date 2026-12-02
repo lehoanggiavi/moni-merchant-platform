@@ -44,6 +44,16 @@ def load_industry_profiles() -> Dict[str, Any]:
         return json.load(f)
 
 
+def _load_cash_expense_limit() -> float:
+    path = get_settings().tax_config_path
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return float(data.get("cash_expense_limit", 5_000_000.0))
+    except Exception:
+        return 5_000_000.0
+
+
 def get_industry_profile(industry_code: str) -> Dict[str, Any]:
     profiles = load_industry_profiles()
     return profiles.get(industry_code, profiles["ban_le"])
@@ -378,7 +388,7 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
             paid_amt = amt
         remaining_amt = 0.0 if inv.status in ("paid", "duplicate_rejected", "cancelled") else max(0.0, amt - paid_amt)
         disputed_amt = float(getattr(inv, "disputed_amount", 0.0) or 0.0)
-        bill_period = getattr(inv, "billing_period", "") or (inv.due_date[:7] if inv.due_date else cur_date.strftime("%Y-%m"))
+        bill_period = (getattr(inv, "billing_period", "") or "").strip()
         tax_doc = getattr(inv, "tax_doc_status", "pending_doc") or "pending_doc"
 
         item = {
@@ -406,7 +416,6 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
         if inv.status in ACTIVE_PAYABLE_STATUSES and remaining_amt > 0:
             # Principle 1: obligations stay counted in CFO & forecast even while on_hold_verification!
             total_pending_payables += remaining_amt
-            total_disputed_payables += disputed_amt
             if inv.status == "on_hold_verification":
                 on_hold_payables_total += remaining_amt
             if inv.expense_group in FIXED_COST_GROUPS and days_left <= 14:
@@ -418,6 +427,8 @@ def get_cfo_dashboard(db: Session, merchant: Merchant, today: date | None = None
             if days_left <= 7:
                 upcoming_7d += remaining_amt
             due_by_date.setdefault(inv.due_date, []).append(item)
+        if disputed_amt > 0 and inv.status not in ("duplicate_rejected", "cancelled"):
+            total_disputed_payables += disputed_amt
 
     denom_payables = max(1.0, total_pending_payables)
     payables_by_group = [
@@ -706,9 +717,9 @@ def execute_ttt_sweep(
 
 def create_payable(db: Session, merchant: Merchant, user: User, payload: PayableCreateRequest) -> Dict[str, Any]:
     cur_date = get_settings().today
-    due_iso = payload.due_date or (cur_date + timedelta(days=5)).isoformat()
-    inv_code = payload.invoice_code or f"PC-{secrets.token_hex(2).upper()}"
-    bill_period = payload.billing_period.strip() or due_iso[:7]
+    due_iso = (payload.due_date or "").strip() or (cur_date + timedelta(days=5)).isoformat()
+    inv_code = (payload.invoice_code or "").strip() or f"PC-{secrets.token_hex(2).upper()}"
+    bill_period = (payload.billing_period or "").strip()
     inv = SupplierInvoice(
         merchant_id=merchant.id,
         supplier_name=payload.supplier_name.strip(),
@@ -752,8 +763,9 @@ def pay_payable(
     idempotency_key: str = "",
     pay_amount: Optional[float] = None,
     payment_channel: str = "bank_transfer",
+    allow_on_hold: bool = False,
 ) -> Dict[str, Any]:
-    scope = f"cfo_pay_inv:{merchant.id}:{invoice_id}:{round(pay_amount or 0)}"
+    scope = f"cfo_pay_inv:{merchant.id}:{invoice_id}"
     cached = lookup_idempotent_response(db, idempotency_key, scope)
     if cached is not None:
         return cached["body"]
@@ -778,6 +790,9 @@ def pay_payable(
             .first()
         )
         if red is not None:
+            inv_acct = inv.account_number
+            red_reason = red.reason
+            db.rollback()
             write_audit_log(
                 db,
                 actor_email=user.email,
@@ -786,12 +801,37 @@ def pay_payable(
                 action="PAY_BLOCKED_RED_LABEL",
                 resource=f"/api/v1/cfo/invoices/{invoice_id}/pay",
                 status_code=403,
-                detail=f"Chặn thanh toán STK {inv.account_number} dính Nhãn Đỏ toàn mạng MoMo.",
+                detail=f"Chặn thanh toán STK {inv_acct} dính Nhãn Đỏ toàn mạng MoMo.",
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Chặn thanh toán khẩn cấp: STK {inv.account_number} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red.reason}).",
+                detail=f"Chặn thanh toán khẩn cấp: STK {inv_acct} đã bị gắn Nhãn Đỏ toàn mạng MoMo ({red_reason}).",
             )
+
+    if inv.status == "on_hold_verification" and not allow_on_hold:
+        inv_code = inv.invoice_code
+        db.rollback()
+        write_audit_log(
+            db,
+            actor_email=user.email,
+            actor_role=user.role,
+            merchant_id=merchant.id,
+            action="PAY_BLOCKED_ON_HOLD",
+            resource=f"/api/v1/cfo/invoices/{invoice_id}/pay",
+            status_code=409,
+            detail=f"Chặn thanh toán hóa đơn {inv_code} đang tạm giữ chờ xác minh.",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Hóa đơn đang tạm giữ chờ xác minh người nhận/chứng từ. Vui lòng hoàn tất xác minh tại mục An toàn trước khi thanh toán.",
+        )
+
+    if allow_on_hold:
+        is_verified_vendor_flag = bool((inv.account_number or "").strip())
+    else:
+        from backend.services.safety_service import verify_payable_before_direct_pay
+
+        is_verified_vendor_flag = verify_payable_before_direct_pay(db, merchant, user, inv)
 
     total_amt = float(inv.amount)
     already_paid = float(inv.paid_amount or 0.0)
@@ -841,8 +881,9 @@ def pay_payable(
         inv.paid_date = today_iso
     inv.payment_method = method_used
 
-    # Principle 2: Independent Tax Doc Validation (cash >= 5M flagged even when Safety allowed)
-    tax_doc_status = "cash_over_5m_warn" if (payment_channel == "cash" and amt >= 5_000_000.0) else "tax_eligible"
+    # Principle 2: Independent Tax Doc Validation (cash >= dynamic cash_expense_limit flagged even when Safety allowed)
+    cash_limit = _load_cash_expense_limit()
+    tax_doc_status = "cash_over_5m_warn" if (payment_channel == "cash" and amt >= cash_limit) else "tax_eligible"
     if getattr(inv, "tax_doc_status", "") != "cash_over_5m_warn":
         inv.tax_doc_status = tax_doc_status
 
@@ -863,7 +904,7 @@ def pay_payable(
             category=inv.expense_group,
             invoice_id=inv.id,
             tax_doc_status=tax_doc_status,
-            is_verified_vendor=True,
+            is_verified_vendor=is_verified_vendor_flag,
             created_by_user_id=user.id,
         )
     )
@@ -902,6 +943,7 @@ def pay_payable(
         "invoice_status": inv.status,
         "tax_doc_status": tax_doc_status,
         "method_used": method_used,
+        "vendor_verified": is_verified_vendor_flag,
         "dashboard": get_cfo_dashboard(db, merchant),
     }
     save_idempotent_response(db, idempotency_key, scope, 200, resp)

@@ -6,7 +6,5 @@ Hàm đọc .env của backend chỉ đặt biến chưa có trong môi trườn
 import os
 
 os.environ["MONI_SKIP_DOTENV"] = "1"
-os.environ["SONO_LLM_PROVIDER"] = "rules"
-for _key in ("SONO_LLM_API_KEY", "SONO_LLM_BASE_URL", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-             "DASHSCOPE_API_KEY", "QWEN_API_KEY", "OPENAI_API_KEY"):
+for _key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "DASHSCOPE_API_KEY", "QWEN_API_KEY", "OPENAI_API_KEY"):
     os.environ[_key] = ""

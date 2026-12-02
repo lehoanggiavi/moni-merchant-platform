@@ -560,7 +560,13 @@ def parse_and_record_quick_cash(
     today_iso = get_settings().today.isoformat()
     now_hhmm = datetime.now().strftime("%H:%M")
 
-    tax_status = "cash_over_5m_warn" if (direction == "out" and channel == "cash" and amt >= 5_000_000.0) else "tax_eligible"
+    cash_limit = 5_000_000.0
+    try:
+        with open(get_settings().tax_config_path, "r", encoding="utf-8") as f:
+            cash_limit = float(json.load(f).get("cash_expense_limit", 5_000_000.0))
+    except Exception:
+        cash_limit = 5_000_000.0
+    tax_status = "cash_over_5m_warn" if (direction == "out" and channel == "cash" and amt >= cash_limit) else "tax_eligible"
     entry = LedgerEntry(
         merchant_id=merchant.id,
         entry_date=today_iso,

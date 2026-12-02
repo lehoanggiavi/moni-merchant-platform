@@ -9,6 +9,8 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 INSTANCE_DIR = ROOT_DIR / "instance"
 INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
+DEFAULT_DEV_JWT_SECRET = "moni-dev-secret-change-me-in-production-2026"
+DEV_LIKE_ENVS = {"development", "dev", "test", "testing"}
 
 
 def _load_dotenv(env_path: Path) -> None:
@@ -39,10 +41,6 @@ class Settings:
         "DATABASE_URL",
         f"sqlite:///{(INSTANCE_DIR / 'moni_platform.db').as_posix()}",
     )
-    jwt_secret_key: str = os.environ.get(
-        "JWT_SECRET_KEY",
-        "moni-dev-secret-change-me-in-production-2026",
-    )
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = int(os.environ.get("JWT_EXPIRE_MINUTES", "480"))
     tax_config_path: Path = ROOT_DIR / "config" / "tax_2026.json"
@@ -53,14 +51,28 @@ class Settings:
         return os.environ.get("APP_ENV", "development").strip().lower()
 
     @property
+    def jwt_secret_key(self) -> str:
+        return os.environ.get("JWT_SECRET_KEY", DEFAULT_DEV_JWT_SECRET).strip()
+
+    def validate_runtime_security(self) -> None:
+        """Fail fast when running outside dev/test with weak or placeholder JWT secrets."""
+        if self.app_env in DEV_LIKE_ENVS:
+            return
+        secret = self.jwt_secret_key
+        if (
+            not secret
+            or secret == DEFAULT_DEV_JWT_SECRET
+            or "change-me" in secret.lower()
+            or len(secret) < 32
+        ):
+            raise RuntimeError(
+                "Non-development environment requires a strong JWT_SECRET_KEY (>= 32 chars, not a default placeholder)."
+            )
+
+    @property
     def gemini_api_key(self) -> str:
         for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
             val = os.environ.get(k, "").strip()
-            if val:
-                return val
-        sono_base = os.environ.get("SONO_LLM_BASE_URL", "").strip().lower()
-        if "generativelanguage.googleapis.com" in sono_base:
-            val = os.environ.get("SONO_LLM_API_KEY", "").strip()
             if val:
                 return val
         return ""
@@ -101,11 +113,17 @@ class Settings:
 
     @property
     def today(self) -> date:
-        raw = os.environ.get("MONI_TODAY", "2026-11-26").strip()
-        try:
-            return date.fromisoformat(raw)
-        except ValueError:
+        raw = os.environ.get("MONI_TODAY", "").strip()
+        if raw.lower() in ("auto", "today"):
+            return date.today()
+        if raw:
+            try:
+                return date.fromisoformat(raw)
+            except ValueError:
+                return date(2026, 11, 26) if self.app_env in DEV_LIKE_ENVS else date.today()
+        if self.app_env in DEV_LIKE_ENVS:
             return date(2026, 11, 26)
+        return date.today()
 
 
 def get_settings() -> Settings:

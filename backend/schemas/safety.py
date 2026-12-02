@@ -23,7 +23,7 @@ class VendorRiskActionRequest(BaseModel):
     risk_event_id: int
     action: str = Field(
         ...,
-        pattern="^(report_red_label|verify_and_pay|reject_duplicate|pay_confirmed_only|confirm_new_obligation|hold_for_verification)$",
+        pattern="^(report_red_label|verify_and_pay|reject_duplicate|pay_confirmed_only|confirm_new_obligation|hold_for_verification|release_hold_to_original|resolve_dispute_reject|resolve_dispute_pay)$",
     )
     idempotency_key: str = Field(default="", max_length=128)
 
