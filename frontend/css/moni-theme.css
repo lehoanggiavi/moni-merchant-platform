@@ -258,3 +258,28 @@ details.more.action + details.more.action { margin-top: 0; }
 .month-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .month-grid .input { padding: 8px 10px; font-size: 13px; }
 .month-grid label { font-size: 11px; }
+
+/* ---------- Moni đang suy nghĩ (khi chờ API) ---------- */
+.moni-thinking { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: var(--r-lg);
+                 background: linear-gradient(120deg, #fbf3f8, #f6f4f8); }
+.moni-thinking-orb { width: 36px; height: 36px; border-radius: var(--r-md); flex: none; display: grid; place-items: center; color: #fff;
+                     background: linear-gradient(150deg, #c40d77, var(--momo-magenta)); animation: moniPulse 1.6s ease-in-out infinite; }
+.moni-thinking-orb .ic { width: 20px; height: 20px; animation: moniSpin 3.2s linear infinite; }
+.moni-thinking-body { min-width: 0; flex: 1; }
+.moni-thinking-title { font-weight: 700; font-size: 13.5px; color: var(--ink); }
+.moni-dots { display: inline-flex; gap: 3px; margin-left: 4px; vertical-align: middle; }
+.moni-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--momo-magenta); animation: moniDot 1.2s infinite ease-in-out; }
+.moni-dots i:nth-child(2) { animation-delay: .15s; } .moni-dots i:nth-child(3) { animation-delay: .3s; }
+/* Các bước hiện lần lượt, mỗi bước ~1,8s, rồi lặp lại */
+.moni-thinking-steps { position: relative; height: 18px; overflow: hidden; margin-top: 2px; }
+.moni-thinking-steps span { position: absolute; inset: 0; font-size: 12.5px; color: var(--muted); opacity: 0; white-space: nowrap;
+                            overflow: hidden; text-overflow: ellipsis;
+                            animation: moniStep calc(var(--n) * 1.8s) infinite; animation-delay: calc(var(--i) * 1.8s); }
+@keyframes moniStep { 0% { opacity: 0; transform: translateY(6px); } 4%, 22% { opacity: 1; transform: none; }
+                      28%, 100% { opacity: 0; transform: translateY(-6px); } }
+@keyframes moniDot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+@keyframes moniPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(165, 0, 100, .28); } 50% { box-shadow: 0 0 0 6px rgba(165, 0, 100, 0); } }
+@keyframes moniSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .moni-thinking-steps span { animation: none; } .moni-thinking-steps span:first-child { opacity: 1; }
+}

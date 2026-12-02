@@ -1422,6 +1422,34 @@ function renderAgentActionBox(agent) {
   `;
 }
 
+// Trạng thái chờ API: Moni "đang suy nghĩ" với các bước lần lượt hiện (không lộ tên mô hình hay nhà cung cấp).
+function moniThinking(steps) {
+  const list = (steps && steps.length ? steps : ["Đang đọc số liệu của quán", "Đang đối chiếu các sổ", "Đang soạn câu trả lời"]).slice(0, 4);
+  return `
+    <div class="moni-thinking" role="status" aria-live="polite">
+      <div class="moni-thinking-orb" aria-hidden="true">${MoniIcons.svg("sparkle")}</div>
+      <div class="moni-thinking-body">
+        <div class="moni-thinking-title">Moni đang suy nghĩ<span class="moni-dots"><i></i><i></i><i></i></span></div>
+        <div class="moni-thinking-steps" style="--n:${list.length}">${list.map((t, i) => `<span style="--i:${i}">${esc(t)}</span>`).join("")}</div>
+      </div>
+    </div>`;
+}
+
+// Tên công cụ nội bộ -> nhãn tiếng Việt cho chủ quán (không hiện tên hàm kỹ thuật).
+const MONI_TOOL_LABELS = {
+  get_overview: "Tổng quan quán",
+  get_cashflow_and_payables: "Dòng tiền & hóa đơn",
+  get_tax_and_compliance: "Sổ Thuế",
+  get_safety_events: "Cảnh báo an toàn",
+  scan_message_or_vendor: "Soi tin nhắn / NCC",
+  search_knowledge: "Quy định & hướng dẫn",
+  simulate_cfo_plan: "Mô phỏng phương án",
+  create_action_draft: "Nháp thao tác",
+};
+
+// Nhãn công khai cho câu trả lời AI: luôn là "Moni AI", không lộ tên mô hình.
+const MONI_AI_BADGE = "✨ Moni AI";
+
 function renderCashflowRagSection(cfo) {
   const st = appState.cfoRagStatus;
   const res = appState.cfoRagResult;
@@ -1431,7 +1459,7 @@ function renderCashflowRagSection(cfo) {
 
   let resultHtml = "";
   if (appState.cfoRagLoading) {
-    resultHtml = `<div class="callout callout-blue" style="margin-top:10px">⏳ Đang truy xuất dữ liệu dòng tiền &amp; phân tích với ${esc(modelName)}...</div>`;
+    resultHtml = `<div style="margin-top:10px">${moniThinking(["Đang tìm trong sổ quỹ và dự báo 14 ngày", "Đang so các khoản phải trả", "Đang soạn câu trả lời"])}</div>`;
   } else if (res) {
     const isGemini = res.engine_mode === "gemini_rag";
     const stats = res.retrieval_stats || {};
@@ -1491,7 +1519,7 @@ function renderCashflowRagSection(cfo) {
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb">
         ${staleBannerHtml}
         <div class="row-between" style="margin-bottom:6px">
-          <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? `✨ ${esc(res.model)} · RAG` : "🧮 RAG Nội bộ"}</span>
+          <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? MONI_AI_BADGE : "🧮 Tính trực tiếp"}</span>
           <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Embedding + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
         </div>
         <div class="callout callout-blue" style="margin-bottom:4px">${fmtRichText(res.answer)}</div>
@@ -1505,7 +1533,7 @@ function renderCashflowRagSection(cfo) {
           ${sourcesHtml}
         </div>
         ${followUpsHtml}
-        <div class="muted-sm" style="font-size:10.5px;margin-top:6px">${esc(res.status_note || "")}</div>
+
       </div>
     `;
   }
@@ -1514,7 +1542,7 @@ function renderCashflowRagSection(cfo) {
     <div class="card rag-card">
       <div class="row-between" style="margin-bottom:4px">
         <h3 class="card-h">🤖 RAG Quản lý Dòng tiền</h3>
-        <span class="badge ${hasKey ? "badge-ok" : "badge-pink"}">${hasKey ? `✨ ${esc(modelName)}` : "🧮 Offline RAG"}</span>
+        <span class="badge ${hasKey ? "badge-ok" : "badge-pink"}">${hasKey ? MONI_AI_BADGE : "🧮 Tính trực tiếp"}</span>
       </div>
       <div class="muted-sm" style="font-size:11.5px">
         ${esc(st?.notes || `Truy xuất thông minh ${corpusCnt ? corpusCnt + " nguồn" : "dữ liệu"}: số dư, dự báo 14 ngày, công nợ &amp; quy tắc dòng tiền.`)}
@@ -1952,10 +1980,10 @@ function renderMoniChatPanel(cfo) {
           const trace = m.tool_trace || [];
           const msgKey = String(m.id || idx);
           const showSrc = Boolean(appState.moniShowSources[msgKey]);
-          const modeLabel = m.mode === "gemini_tools" ? `✨ ${esc(m.model || "Gemini")}` : "🧮 Sổ liệu trực tiếp";
+          const modeLabel = m.mode === "gemini_tools" ? MONI_AI_BADGE : "🧮 Sổ liệu trực tiếp";
           const toolBadges = trace.length
             ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${trace
-                .map((t) => `<span class="badge ${t.ok ? "badge-ok" : "badge-warn"}" style="font-size:10px">${esc(t.tool)}</span>`)
+                .map((t) => `<span class="badge ${t.ok ? "badge-ok" : "badge-warn"}" style="font-size:10px">${esc(MONI_TOOL_LABELS[t.tool] || "Số liệu của quán")}</span>`)
                 .join("")}</div>`
             : "";
           const srcToggle = sources.length
@@ -2041,10 +2069,9 @@ function renderMoniChatPanel(cfo) {
         <button class="btn-outline-sm" type="button" onclick="startNewMoniConversation()">+ Mới</button>
       </div>
       <div class="row-between" style="gap:6px;margin-bottom:6px">${convSelectHtml}</div>
-      ${appState.moniModeNote ? `<div class="muted-sm" style="font-size:11px;margin-bottom:4px">${esc(appState.moniModeNote)}</div>` : ""}
       ${starterChips}
       <div class="moni-chat-feed" id="moniChatFeed">${msgsHtml}</div>
-      ${appState.moniLoading ? `<div class="callout callout-blue" style="margin-top:8px">⏳ Moni đang đối chiếu số liệu từ các sổ...</div>` : ""}
+      ${appState.moniLoading ? `<div style="margin-top:8px">${moniThinking(["Đang hiểu câu hỏi", "Đang lấy số liệu từ các sổ", "Đang kiểm tra lại con số", "Đang soạn câu trả lời"])}</div>` : ""}
       ${draftsHtml}
       ${followups}
       <div style="margin-top:10px;display:flex;gap:6px;align-items:flex-end">
@@ -2067,7 +2094,6 @@ function renderCopilotTab(cfo) {
     return `${subTabsHtml}${renderMoniChatPanel(cfo)}`;
   }
 
-  const statusNote = appState.copilotStatus?.notes || "";
   const res = appState.copilotPlanResult;
   const fc = cfo?.forecast;
   const ag = cfo?.agent_action;
@@ -2080,21 +2106,20 @@ function renderCopilotTab(cfo) {
       : "";
 
   const planCardsHtml = appState.copilotLoading
-    ? `<div class="card"><div class="callout callout-blue">⏳ Đang phân tích số liệu thật và chạy mô phỏng lại từng phương án...</div></div>`
+    ? `<div class="card">${moniThinking(["Đang đọc dòng tiền 14 ngày", "Đang lập các phương án", "Đang mô phỏng lại từng phương án"])}</div>`
     : res
     ? `
       <div class="card">
         <div class="row-between" style="margin-bottom:6px">
           <h3 class="card-h">💡 Phân tích từ Moni CFO</h3>
           <span class="badge ${res.engine_mode === "qwen_structured" || res.engine_mode === "gemini_structured" ? "badge-ok" : "badge-pink"}">
-            ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" ? "✨ AI lập phương án" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
+            ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" || res.engine_mode === "qwen_structured" ? MONI_AI_BADGE : "🧮 Lập kế hoạch đối chiếu"}
           </span>
         </div>
         <div class="callout callout-blue" style="margin-bottom:6px">
           <strong>Trả lời trực tiếp:</strong> ${esc(res.direct_answer)}
         </div>
         <div class="muted-sm" style="margin-bottom:0"><strong>Căn cứ số liệu:</strong> ${esc(res.diagnosis)}</div>
-        <div class="muted-sm" style="font-size:11px;margin-top:4px">${esc(res.llm_status_note || "")}</div>
       </div>
 
       ${(res.options || [])
@@ -2149,7 +2174,7 @@ function renderCopilotTab(cfo) {
         <span class="badge badge-pink">${fc?.model_meta?.observed_days || 0} ngày lịch sử</span>
       </div>
       ${alertStrip}
-      <div class="muted-sm">${esc(statusNote || "Hỏi theo tình huống kinh doanh thật — hệ thống tự lập phương án và chạy mô phỏng lại để kiểm chứng.")}</div>
+      <div class="muted-sm">Hỏi theo tình huống kinh doanh thật: Moni lập phương án từ số liệu của quán và chạy mô phỏng lại để kiểm chứng.</div>
       <div class="quick-chips" style="margin:8px 0 10px">
         <button class="qchip" type="button" onclick="askCopilotPlanner('Năm nay quán có phải đóng thuế không, bao giờ chạm ngưỡng 1 tỷ?')">🧾 Thuế năm nay?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Tuần tới trả lương thì còn đủ tiền nhập hàng không?')">💼 Lương &amp; nhập hàng?</button>
