@@ -89,15 +89,95 @@ function fmtRichText(str) {
     .replace(/\n/g, "<br/>");
 }
 
+// Hiển thị câu trả lời AI kiểu markdown (tiêu đề, danh sách, bảng, in đậm, code, trích dẫn, link) một cách AN TOÀN:
+// escape toàn bộ HTML trước, sau đó mới dựng thẻ từ cú pháp markdown; link chỉ nhận http(s).
+function mdInline(text) {
+  let t = esc(text);
+  const codes = [];
+  t = t.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  t = t
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_]+?)__/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,:;!?]|$)/g, "$1<em>$2</em>")
+    .replace(/(^|[\s(])_([^_\s][^_]*?)_(?=[\s).,:;!?]|$)/g, "$1<em>$2</em>");
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
+}
+
+function renderMarkdown(src) {
+  const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(l);
+  const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  const isNum = (c) => /^[-+−]?[\d.,]+\s*(đ|%|tr|tỷ|k|VNĐ|VND)?$/i.test(c.replace(/<[^>]+>/g, "").trim());
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    // Bảng: dòng tiêu đề + dòng phân cách
+    if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const head = cells(line); i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) { rows.push(cells(lines[i])); i++; }
+      const numCol = head.map((_, c) => rows.length > 0 && rows.every((r) => !r[c] || isNum(r[c])));
+      out.push(`<div class="md-table"><table><thead><tr>${head.map((h, c) => `<th${numCol[c] ? ' class="num"' : ""}>${mdInline(h)}</th>`).join("")}</tr></thead><tbody>${
+        rows.map((r) => `<tr>${head.map((_, c) => `<td${numCol[c] ? ' class="num"' : ""}>${mdInline(r[c] || "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      continue;
+    }
+    const h = line.match(/^\s*(#{1,4})\s+(.*)$/);
+    if (h) { out.push(`<div class="md-h md-h${h[1].length}">${mdInline(h[2].replace(/\s*#+\s*$/, ""))}</div>`); i++; continue; }
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { out.push('<hr class="md-hr"/>'); i++; continue; }
+    if (/^\s*>/.test(line)) {
+      const q = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
+      out.push(`<blockquote class="md-quote">${q.map(mdInline).join("<br/>")}</blockquote>`);
+      continue;
+    }
+    if (/^\s*([-*•+]|\d+[.)])\s+/.test(line)) {
+      // Danh sách (2 cấp theo thụt lề), giữ đúng loại có số / không số
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const items = [];
+      while (i < lines.length && (/^\s*([-*•+]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+        const l = lines[i];
+        const m = l.match(/^(\s*)([-*•+]|\d+[.)])\s+(.*)$/);
+        // Đổi loại danh sách ở cấp ngoài cùng (gạch đầu dòng <-> có số) thì mở danh sách mới
+        if (m && items.length && m[1].length < 2 && /^\d/.test(m[2]) !== ordered) break;
+        if (m) items.push({ lvl: m[1].replace(/\t/g, "  ").length >= 2 ? 1 : 0, text: m[3], num: /^\d/.test(m[2]) ? parseInt(m[2], 10) : null });
+        else items[items.length - 1].text += " " + l.trim();
+        i++;
+      }
+      let html = "", open = 0;
+      const tag = ordered ? "ol" : "ul";
+      items.forEach((it) => {
+        if (it.lvl > open) { html += "<ul>"; open = 1; }
+        else if (it.lvl < open) { html += "</ul>"; open = 0; }
+        // Giữ đúng số AI đã viết (danh sách bị tách bởi đoạn/danh sách con vẫn đánh 1, 2, 3...)
+        html += `<li${ordered && it.lvl === 0 && it.num ? ` value="${it.num}"` : ""}>${mdInline(it.text)}</li>`;
+      });
+      if (open) html += "</ul>";
+      out.push(`<${tag} class="md-list">${html}</${tag}>`);
+      continue;
+    }
+    // Đoạn văn: gộp các dòng liền nhau, xuống dòng đơn giữ <br>
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^\s*(#{1,4}\s|>|([-*•+]|\d+[.)])\s+)/.test(lines[i])
+           && !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))) { para.push(lines[i]); i++; }
+    out.push(`<p>${para.map(mdInline).join("<br/>")}</p>`);
+  }
+  return `<div class="md">${out.join("")}</div>`;
+}
+
 function fmtVnd(val) {
   const num = Math.round(Number(val) || 0);
   return num.toLocaleString("vi-VN") + "đ";
 }
 
 function fmtShort(val) {
+  // Số rút gọn kiểu Việt: 20tr, 12,5tr, 1,02 tỷ, 850k (bỏ ",0" thừa, dấu phẩy thập phân)
   const num = Number(val) || 0;
-  if (Math.abs(num) >= 1e9) return (num / 1e9).toFixed(2) + " tỷ";
-  if (Math.abs(num) >= 1e6) return (num / 1e6).toFixed(1) + "tr";
+  const vi = (x, d) => x.toFixed(d).replace(/\.?0+$/, "").replace(".", ",");
+  if (Math.abs(num) >= 1e9) return vi(num / 1e9, 2) + " tỷ";
+  if (Math.abs(num) >= 1e6) return vi(num / 1e6, 1) + "tr";
   if (Math.abs(num) >= 1e3) return Math.round(num / 1e3) + "k";
   return String(Math.round(num));
 }
@@ -185,6 +265,7 @@ function logout() {
   appState.mlAudit = null;
   appState.taxSummary = null;
   appState.taxCashflow = null;
+  appState.recurring = null;
   appState.staffShift = null;
   appState.vendorCheckResult = null;
   appState.vendorCheckDraft = null;
@@ -281,7 +362,7 @@ async function refreshOwnerData(silent = false) {
   if (!uid || appState.user.role !== "owner") return;
   const now = Date.now();
   if (silent && now - appState.lastSyncMs < 500) return;
-  await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary()]);
+  await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary(), loadRecurring()]);
   if (!appState.user || appState.user.id !== uid || appState.user.role !== "owner") return;
   appState.lastUpdatedAt = new Date();
   appState.lastSyncMs = Date.now();
@@ -674,7 +755,7 @@ function renderPayablesAndDebtsSection(cfo) {
               ${isPartial ? `<div class="muted-sm" style="margin:2px 0;color:var(--emerald)">Đã trả ${fmtShort(p.paid_amount)} / ${fmtShort(p.amount)} · Còn lại ${fmtShort(remAmt)}</div>` : ""}
             </div>
             <span class="badge ${isPaid ? "badge-ok" : isHold || p.days_left <= 3 ? "badge-danger" : "badge-warn"}">
-              ${isPaid ? "Đã trả" : isHold ? "Đang xác minh" : `Còn ${p.days_left} ngày`}
+              ${isPaid ? "Đã trả" : isHold ? "Đang xác minh" : p.days_left < 0 ? `Quá hạn ${-p.days_left} ngày` : p.days_left === 0 ? "Đến hạn hôm nay" : `Còn ${p.days_left} ngày`}
             </span>
           </div>
           <div class="row-between" style="margin-top:6px">
@@ -693,7 +774,7 @@ function renderPayablesAndDebtsSection(cfo) {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:8px">
-        <h3 class="card-h">📦 Các khoản phải trả (${esc(cfo.profile.short_label)})</h3>
+        <h3 class="card-h">📦 Phải trả</h3>
         <button class="btn-outline-sm" type="button" onclick="appState.showAddPayableForm=!appState.showAddPayableForm;renderOwnerPhone()">+ Thêm khoản chi</button>
       </div>
       ${twoWaySummary}
@@ -1422,6 +1503,45 @@ function renderAgentActionBox(agent) {
   `;
 }
 
+// Trạng thái chờ API: Moni "đang suy nghĩ" với các bước lần lượt hiện (không lộ tên mô hình hay nhà cung cấp).
+function moniThinking(steps) {
+  const list = (steps && steps.length ? steps : ["Đang đọc số liệu của quán", "Đang đối chiếu các sổ", "Đang soạn câu trả lời"]).slice(0, 4);
+  return `
+    <div class="moni-thinking" role="status" aria-live="polite">
+      <div class="moni-thinking-orb" aria-hidden="true">${MoniIcons.svg("sparkle")}</div>
+      <div class="moni-thinking-body">
+        <div class="moni-thinking-title">Moni đang suy nghĩ<span class="moni-dots"><i></i><i></i><i></i></span></div>
+        <div class="moni-thinking-steps" style="--n:${list.length}">${list.map((t, i) => `<span style="--i:${i}">${esc(t)}</span>`).join("")}</div>
+      </div>
+    </div>`;
+}
+
+// Tên công cụ nội bộ -> nhãn tiếng Việt cho chủ quán (không hiện tên hàm kỹ thuật).
+const MONI_TOOL_LABELS = {
+  get_overview: "Tổng quan quán",
+  get_cashflow_and_payables: "Dòng tiền & hóa đơn",
+  get_tax_and_compliance: "Sổ Thuế",
+  get_safety_events: "Cảnh báo an toàn",
+  scan_message_or_vendor: "Soi tin nhắn / NCC",
+  search_knowledge: "Quy định & hướng dẫn",
+  simulate_cfo_plan: "Mô phỏng phương án",
+  create_action_draft: "Nháp thao tác",
+};
+
+// Nhãn công khai cho câu trả lời AI: luôn là "Moni AI", không lộ tên mô hình.
+const MONI_AI_BADGE = "✨ Moni AI";
+
+// Lối tắt sang Moni (Hỏi đáp) kèm ngữ cảnh của tab: AI chỉ còn một chỗ là tab Moni.
+function renderAskMoniShortcut(title, questions, tab) {
+  return `
+    <div class="card">
+      <h3 class="card-h">✨ ${esc(title)}</h3>
+      <div class="quick-chips" style="margin-top:8px">
+        ${questions.map((q) => `<button class="qchip" type="button" onclick="askMoniWithContext(${esc(JSON.stringify(q))}, {current_tab:'${esc(tab)}'})">${esc(q)}</button>`).join("")}
+      </div>
+    </div>`;
+}
+
 function renderCashflowRagSection(cfo) {
   const st = appState.cfoRagStatus;
   const res = appState.cfoRagResult;
@@ -1431,7 +1551,7 @@ function renderCashflowRagSection(cfo) {
 
   let resultHtml = "";
   if (appState.cfoRagLoading) {
-    resultHtml = `<div class="callout callout-blue" style="margin-top:10px">⏳ Đang truy xuất dữ liệu dòng tiền &amp; phân tích với ${esc(modelName)}...</div>`;
+    resultHtml = `<div style="margin-top:10px">${moniThinking(["Đang tìm trong sổ quỹ và dự báo 14 ngày", "Đang so các khoản phải trả", "Đang soạn câu trả lời"])}</div>`;
   } else if (res) {
     const isGemini = res.engine_mode === "gemini_rag";
     const stats = res.retrieval_stats || {};
@@ -1491,10 +1611,10 @@ function renderCashflowRagSection(cfo) {
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb">
         ${staleBannerHtml}
         <div class="row-between" style="margin-bottom:6px">
-          <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? `✨ ${esc(res.model)} · RAG` : "🧮 RAG Nội bộ"}</span>
-          <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Gemini Embed + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
+          <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? MONI_AI_BADGE : "🧮 Tính trực tiếp"}</span>
+          <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Embedding + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
         </div>
-        <div class="callout callout-blue" style="margin-bottom:4px">${fmtRichText(res.answer)}</div>
+        <div class="moni-answer" data-reveal="${esc(appState.cfoRagRevealKey || "")}">${renderMarkdown(res.answer)}</div>
         ${metricsHtml}
         ${recsHtml}
         ${planHtml}
@@ -1505,7 +1625,7 @@ function renderCashflowRagSection(cfo) {
           ${sourcesHtml}
         </div>
         ${followUpsHtml}
-        <div class="muted-sm" style="font-size:10.5px;margin-top:6px">${esc(res.status_note || "")}</div>
+
       </div>
     `;
   }
@@ -1514,7 +1634,7 @@ function renderCashflowRagSection(cfo) {
     <div class="card rag-card">
       <div class="row-between" style="margin-bottom:4px">
         <h3 class="card-h">🤖 RAG Quản lý Dòng tiền</h3>
-        <span class="badge ${hasKey ? "badge-ok" : "badge-pink"}">${hasKey ? `✨ ${esc(modelName)}` : "🧮 Offline RAG"}</span>
+        <span class="badge ${hasKey ? "badge-ok" : "badge-pink"}">${hasKey ? MONI_AI_BADGE : "🧮 Tính trực tiếp"}</span>
       </div>
       <div class="muted-sm" style="font-size:11.5px">
         ${esc(st?.notes || `Truy xuất thông minh ${corpusCnt ? corpusCnt + " nguồn" : "dữ liệu"}: số dư, dự báo 14 ngày, công nợ &amp; quy tắc dòng tiền.`)}
@@ -1597,6 +1717,138 @@ function renderRevenueByChannelCard() {
           <div style="height:6px;background:#eef0f4;border-radius:999px;overflow:hidden;margin-top:3px"><div style="height:100%;width:${Math.round((Math.abs(v) / max) * 100)}%;background:${ch === "Tiền mặt" ? "var(--amber)" : "var(--momo-magenta)"}"></div></div>
         </div>`).join("")}
       <div class="muted-sm" style="margin-top:6px">Tiền mặt ở két, không tính vào số dư ví. <a href="#" onclick="switchOwnerTab('tax');return false">Sổ Thuế →</a></div>
+    </div>`;
+}
+
+// Vay nhanh (mô phỏng): con số chính là "trả bao nhiêu mỗi tháng"; lãi suất và tổng phải trả vẫn công khai
+// ở dòng chữ nhỏ ngay dưới (không giấu). Trả góp đều theo dư nợ giảm dần.
+function loanMonthly(amount, aprPct, months) {
+  const r = aprPct / 100 / 12;
+  return r > 0 ? (amount * r) / (1 - Math.pow(1 + r, -months)) : amount / months;
+}
+
+function setLoanPick(key, val) {
+  appState[key] = val;
+  renderOwnerPhone();
+}
+
+function renderQuickLoanCard(cfo) {
+  const vn = cfo?.vay_nhanh;
+  if (!vn || !vn.unlocked_limit) return "";
+  const limit = Number(vn.unlocked_limit);
+  const choices = [10e6, 20e6, 30e6].filter((v) => v < limit).concat([limit]);
+  const amount = Math.min(appState.loanAmount || Math.min(20e6, limit), limit);
+  const months = appState.loanMonths || 12;
+  const monthly = loanMonthly(amount, Number(vn.apr_pct), months);
+  const total = monthly * months;
+  const deficit = Math.max(0, -Number(cfo.forecast?.min_projected_wallet || 0));
+  const pill = (active, label, onclick) =>
+    `<button class="qchip${active ? " active" : ""}" type="button" onclick="${onclick}">${label}</button>`;
+  return `
+    <div class="card loan-card">
+      <div class="row-between" style="margin-bottom:4px">
+        <h3 class="card-h">⚡ Vay nhanh</h3>
+        <span class="badge badge-pink">Hạn mức ${fmtShort(limit)}</span>
+      </div>
+      ${deficit ? `<div class="muted-sm" style="margin:0 0 6px">Dự báo thiếu ${fmtShort(deficit)} trong 14 ngày tới.</div>` : ""}
+      <div class="loan-main">
+        <div class="muted-sm" style="margin:0">Vay <b>${fmtShort(amount)}</b>, trả mỗi tháng khoảng</div>
+        <div class="loan-monthly">${fmtVnd(Math.round(monthly / 1000) * 1000)}</div>
+        <div class="muted-sm" style="margin:0">trong ${months} tháng</div>
+      </div>
+      <div class="quick-chips" style="margin:8px 0 4px" aria-label="Số tiền vay">
+        ${choices.map((v) => pill(v === amount, v === limit ? `Tối đa ${fmtShort(v)}` : fmtShort(v), `setLoanPick('loanAmount', ${v})`)).join("")}
+      </div>
+      <div class="quick-chips" style="margin:0 0 8px" aria-label="Kỳ hạn">
+        ${[6, 12].map((m) => pill(m === months, `${m} tháng`, `setLoanPick('loanMonths', ${m})`)).join("")}
+      </div>
+      <button class="btn-outline-sm" type="button" style="width:100%;justify-content:center"
+        onclick="appState.ownerTab='copilot';appState.moniSubTab='planner';askCopilotPlanner(${esc(JSON.stringify(`Có nên vay nhanh ${fmtShort(amount)} trong ${months} tháng để bù dòng tiền không? So với giãn hóa đơn hoặc rút Túi Thần Tài.`))})">So với các cách khác trước khi vay</button>
+      <div class="loan-fine">Lãi suất ${String(vn.apr_pct).replace(".", ",")}%/năm · tổng phải trả khoảng ${fmtVnd(Math.round(total / 1000) * 1000)} · số liệu mô phỏng, khoản vay thật giải ngân qua đối tác được cấp phép.</div>
+    </div>`;
+}
+
+// ---- Chi cố định hằng tháng: khai một lần, mỗi kỳ tự thành khoản phải trả (vào dự báo 14 ngày) ----
+async function loadRecurring() {
+  const { ok, data } = await apiRequest("/api/v1/cfo/recurring");
+  if (ok) appState.recurring = data;
+}
+
+async function addRecurring(evt) {
+  evt.preventDefault();
+  const v = (id) => document.getElementById(id).value;
+  const payload = {
+    name: v("recName").trim(),
+    expense_group: v("recGroup"),
+    amount: Number(String(v("recAmt")).replace(/[^0-9]/g, "")) || 0,
+    day_of_month: Number(v("recDay")) || 1,
+  };
+  if (!payload.name || payload.amount <= 0) return showToast("Nhập tên khoản chi và số tiền.");
+  const { ok, data } = await apiRequest("/api/v1/cfo/recurring", { method: "POST", body: JSON.stringify(payload) });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa lưu được khoản chi cố định.");
+  appState.recurring = data;
+  appState.recurringFormOpen = false;
+  showToast(`Đã lưu: ${payload.name}, ngày ${payload.day_of_month} hằng tháng. Kỳ sắp tới đã vào dự báo dòng tiền.`);
+  await refreshOwnerData(false);
+}
+
+async function removeRecurring(id) {
+  const { ok, data } = await apiRequest(`/api/v1/cfo/recurring/${id}`, { method: "DELETE" });
+  if (!ok) return showToast("Chưa xoá được.");
+  appState.recurring = data;
+  renderOwnerPhone();
+}
+
+// Đoán nhóm chi theo tên khoản (người dùng vẫn đổi được): lương -> nhóm lương; điện/nước/thuê -> mặt bằng
+function guessRecurringGroup(name) {
+  const sel = document.getElementById("recGroup");
+  if (!sel) return;
+  const n = name.toLowerCase();
+  const codes = [...sel.options].map((o) => o.value);
+  const pick = (re, list) => re.test(n) && list.find((c) => codes.includes(c));
+  const code = pick(/lương|luong|thưởng|hoa hồng|nhân viên|thợ/, ["luong", "luong_tho"])
+    || pick(/điện|nước|thuê|mặt bằng|internet|wifi|rác/, ["mat_bang", "kho_bai"])
+    || pick(/quảng cáo|ship|giao hàng/, ["phi_ship_quang_cao"])
+    || pick(/kho|đóng gói/, ["kho_bai"]);
+  if (code) sel.value = code;
+}
+
+function renderRecurringCard(cfo) {
+  const r = appState.recurring || { items: [], monthly_total: 0 };
+  const groups = cfo?.profile?.payable_groups || [];
+  const gLabel = (code) => groups.find((g) => g.code === code)?.label || code;
+  const d = (iso) => iso.split("-").reverse().slice(0, 2).join("/");
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:4px">
+        <h3 class="card-h">🗓️ Chi cố định hằng tháng</h3>
+        ${r.items.length ? `<strong>${fmtVnd(r.monthly_total)}/tháng</strong>` : ""}
+      </div>
+      <div class="muted-sm" style="margin:0 0 6px">Lương, điện nước, thuê mặt bằng… khai một lần. Mỗi tháng Moni tự đưa vào khoản sắp phải trả và dự báo dòng tiền.</div>
+      ${r.items.map((it) => `
+        <div class="list-item row-between" style="gap:8px">
+          <div style="min-width:0">
+            <div style="font-weight:700;font-size:13.5px">${esc(it.name)}</div>
+            <div class="muted-sm" style="margin:0">${esc(gLabel(it.expense_group))} · ngày ${it.day_of_month} hằng tháng · kỳ tới ${d(it.next_due)}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex:none">
+            <strong>${fmtShort(it.amount)}</strong>
+            <button class="btn-outline-sm" type="button" aria-label="Ngừng khoản ${esc(it.name)}" onclick="removeRecurring(${it.id})">${MoniIcons.svg("close")}</button>
+          </div>
+        </div>`).join("") || `<div class="muted-sm">Chưa có khoản nào.</div>`}
+      <details class="more action" ${appState.recurringFormOpen || !r.items.length ? "open" : ""}>
+        <summary>Thêm khoản chi cố định</summary>
+        <form onsubmit="addRecurring(event)" style="margin-top:8px">
+          <div class="field" style="margin-bottom:6px"><label for="recName">Tên khoản</label><input id="recName" class="input" maxlength="120" placeholder="VD: Lương nhân viên, Tiền điện" oninput="guessRecurringGroup(this.value)" /></div>
+          <div class="row-2">
+            <div class="field" style="margin-bottom:6px"><label for="recAmt">Số tiền (đ)</label><input id="recAmt" class="input" inputmode="numeric" placeholder="VD: 9200000" /></div>
+            <div class="field" style="margin-bottom:6px"><label for="recDay">Ngày trả</label><input id="recDay" class="input" type="number" min="1" max="31" value="5" /></div>
+          </div>
+          <div class="field" style="margin-bottom:8px"><label for="recGroup">Nhóm chi</label>
+            <select id="recGroup" class="input">${groups.map((g) => `<option value="${esc(g.code)}"${g.code === "mat_bang" ? " selected" : ""}>${esc(g.label)}</option>`).join("")}</select></div>
+          <button class="btn-sm-momo" type="submit">Lưu khoản chi cố định</button>
+        </form>
+      </details>
     </div>`;
 }
 
@@ -1952,10 +2204,10 @@ function renderMoniChatPanel(cfo) {
           const trace = m.tool_trace || [];
           const msgKey = String(m.id || idx);
           const showSrc = Boolean(appState.moniShowSources[msgKey]);
-          const modeLabel = m.mode === "gemini_tools" ? `✨ ${esc(m.model || "Gemini")}` : "🧮 Sổ liệu trực tiếp";
+          const modeLabel = m.mode === "gemini_tools" ? MONI_AI_BADGE : "🧮 Sổ liệu trực tiếp";
           const toolBadges = trace.length
             ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${trace
-                .map((t) => `<span class="badge ${t.ok ? "badge-ok" : "badge-warn"}" style="font-size:10px">${esc(t.tool)}</span>`)
+                .map((t) => `<span class="badge ${t.ok ? "badge-ok" : "badge-warn"}" style="font-size:10px">${esc(MONI_TOOL_LABELS[t.tool] || "Số liệu của quán")}</span>`)
                 .join("")}</div>`
             : "";
           const srcToggle = sources.length
@@ -1978,12 +2230,12 @@ function renderMoniChatPanel(cfo) {
                   .join("")}</div>`
               : "";
           return `
-            <div class="moni-msg-bot">
+            <div class="moni-msg-bot" data-reveal="moni-${esc(String(m.id || idx))}">
               <div class="row-between" style="margin-bottom:4px">
-                <strong style="font-size:11.5px;color:var(--momo-magenta)">Moni AI</strong>
-                <span class="badge badge-pink" style="font-size:10px">${modeLabel}</span>
+                <strong style="font-size:12px;color:var(--momo-magenta);display:inline-flex;align-items:center;gap:4px">${MoniIcons.svg("sparkle")} Moni</strong>
+                ${m.mode === "gemini_tools" ? "" : `<span class="badge badge-pink" style="font-size:10px">${modeLabel}</span>`}
               </div>
-              <div>${fmtRichText(m.content)}</div>
+              ${renderMarkdown(m.content)}
               ${toolBadges}
               ${srcToggle}
               ${srcPanel}
@@ -2037,14 +2289,13 @@ function renderMoniChatPanel(cfo) {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">✨ Hội thoại cùng Moni AI</h3>
+        <h3 class="card-h">💬 Hỏi Moni</h3>
         <button class="btn-outline-sm" type="button" onclick="startNewMoniConversation()">+ Mới</button>
       </div>
       <div class="row-between" style="gap:6px;margin-bottom:6px">${convSelectHtml}</div>
-      ${appState.moniModeNote ? `<div class="muted-sm" style="font-size:11px;margin-bottom:4px">${esc(appState.moniModeNote)}</div>` : ""}
       ${starterChips}
       <div class="moni-chat-feed" id="moniChatFeed">${msgsHtml}</div>
-      ${appState.moniLoading ? `<div class="callout callout-blue" style="margin-top:8px">⏳ Moni đang đối chiếu số liệu từ các sổ...</div>` : ""}
+      ${appState.moniLoading ? `<div style="margin-top:8px">${moniThinking(["Đang hiểu câu hỏi", "Đang lấy số liệu từ các sổ", "Đang kiểm tra lại con số", "Đang soạn câu trả lời"])}</div>` : ""}
       ${draftsHtml}
       ${followups}
       <div style="margin-top:10px;display:flex;gap:6px;align-items:flex-end">
@@ -2059,15 +2310,14 @@ function renderCopilotTab(cfo) {
   const sub = appState.moniSubTab || "chat";
   const subTabsHtml = `
     <div class="moni-subtabs">
-      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">✨ Hội thoại Moni</button>
-      <button class="moni-subtab-btn ${sub === "planner" ? "active" : ""}" type="button" onclick="appState.moniSubTab='planner';renderOwnerPhone()">📊 Kế hoạch CFO</button>
+      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">💬 Hỏi đáp</button>
+      <button class="moni-subtab-btn ${sub === "planner" ? "active" : ""}" type="button" onclick="appState.moniSubTab='planner';renderOwnerPhone()">📊 Lập phương án</button>
     </div>
   `;
   if (sub === "chat") {
     return `${subTabsHtml}${renderMoniChatPanel(cfo)}`;
   }
 
-  const statusNote = appState.copilotStatus?.notes || "";
   const res = appState.copilotPlanResult;
   const fc = cfo?.forecast;
   const ag = cfo?.agent_action;
@@ -2080,22 +2330,20 @@ function renderCopilotTab(cfo) {
       : "";
 
   const planCardsHtml = appState.copilotLoading
-    ? `<div class="card"><div class="callout callout-blue">⏳ Đang phân tích số liệu thật và chạy mô phỏng lại từng phương án...</div></div>`
+    ? `<div class="card">${moniThinking(["Đang đọc dòng tiền 14 ngày", "Đang lập các phương án", "Đang mô phỏng lại từng phương án"])}</div>`
     : res
     ? `
       <div class="card">
         <div class="row-between" style="margin-bottom:6px">
           <h3 class="card-h">💡 Phân tích từ Moni CFO</h3>
           <span class="badge ${res.engine_mode === "qwen_structured" || res.engine_mode === "gemini_structured" ? "badge-ok" : "badge-pink"}">
-            ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" ? "✨ Gemini Structured" : res.engine_mode === "qwen_structured" ? "🤖 Qwen Structured" : "🧮 Lập kế hoạch đối chiếu"}
+            ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" || res.engine_mode === "qwen_structured" ? MONI_AI_BADGE : "🧮 Lập kế hoạch đối chiếu"}
           </span>
         </div>
-        <div class="callout callout-blue" style="margin-bottom:6px">
-          <strong>Trả lời trực tiếp:</strong> ${esc(res.direct_answer)}
-        </div>
-        <div class="muted-sm" style="margin-bottom:0"><strong>Căn cứ số liệu:</strong> ${esc(res.diagnosis)}</div>
-        <div class="muted-sm" style="font-size:11px;margin-top:4px">${esc(res.llm_status_note || "")}</div>
+        <div class="moni-answer" data-reveal="${esc(appState.copilotRevealKey || "")}">${renderMarkdown(res.direct_answer)}</div>
+        ${res.diagnosis ? `<div class="muted-sm" style="margin:6px 0 0"><strong>Căn cứ số liệu:</strong> ${esc(res.diagnosis)}</div>` : ""}
       </div>
+      ${renderPlanAdviceCard(res)}
 
       ${(res.options || [])
         .map((opt, idx) => {
@@ -2120,7 +2368,7 @@ function renderCopilotTab(cfo) {
           return `
             <div class="card" style="border-color:${solved ? "var(--ok-line)" : "#fde68a"}">
               <div class="row-between" style="margin-bottom:4px">
-                <h3 class="card-h">${esc(opt.title)}</h3>
+                <h3 class="card-h">${esc(opt.title)}${appState.copilotAdvice?.plan === res && appState.copilotAdvice?.recommended_option_id === opt.option_id ? ` <span class="badge badge-pink" style="vertical-align:middle">🧭 Cố vấn chọn</span>` : ""}</h3>
                 <span class="badge ${solved ? "badge-ok" : "badge-warn"}">
                   ${solved ? "✅ Hết âm quỹ" : `⚠️ Còn thiếu ${fmtShort(aft.remaining_gap || 0)}`}
                 </span>
@@ -2145,13 +2393,12 @@ function renderCopilotTab(cfo) {
     ${subTabsHtml}
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">✨ Trợ lý Lập kế hoạch Moni CFO</h3>
+        <h3 class="card-h">📊 Lập phương án</h3>
         <span class="badge badge-pink">${fc?.model_meta?.observed_days || 0} ngày lịch sử</span>
       </div>
       ${alertStrip}
-      <div class="muted-sm">${esc(statusNote || "Hỏi theo tình huống kinh doanh thật — hệ thống tự lập phương án và chạy mô phỏng lại để kiểm chứng.")}</div>
+      <div class="muted-sm">Dùng khi thiếu tiền hoặc cần quyết định: Moni đưa 2–3 phương án, mô phỏng lại từng phương án trên số liệu của quán, bạn chọn rồi bấm Áp dụng. Hỏi đáp thông thường ở mục Hỏi đáp.</div>
       <div class="quick-chips" style="margin:8px 0 10px">
-        <button class="qchip" type="button" onclick="askCopilotPlanner('Năm nay quán có phải đóng thuế không, bao giờ chạm ngưỡng 1 tỷ?')">🧾 Thuế năm nay?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Tuần tới trả lương thì còn đủ tiền nhập hàng không?')">💼 Lương &amp; nhập hàng?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Lập phương án xử lý thiếu hụt dòng tiền 14 ngày tới và xếp thứ tự ưu tiên')">🛟 Gỡ thiếu hụt 14 ngày</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Nên thu nợ khách hay thương lượng giãn hóa đơn nào trước?')">⚖️ So sánh phương án</button>
@@ -2310,8 +2557,10 @@ function renderOwnerPhone() {
         </div>
 
         ${renderIndustrySpecialCards(cfo)}
+        ${renderQuickLoanCard(cfo)}
         ${renderRevenueByChannelCard()}
         ${renderPayablesAndDebtsSection(cfo)}
+        ${renderRecurringCard(cfo)}
 
         <div class="card">
           <div class="row-between" style="margin-bottom:4px">
@@ -2324,20 +2573,12 @@ function renderOwnerPhone() {
           ${renderForecastSvg(cfo.forecast.days)}
         </div>
 
-        ${renderCashflowRagSection(cfo)}
+        ${renderAskMoniShortcut("Hỏi Moni về dòng tiền", [
+          "Tuần sau có ngày nào thiếu tiền không?",
+          "Nên trả hóa đơn nào trước?",
+          "Có nên gửi tiền rảnh vào Túi Thần Tài không?",
+        ], "cfo")}
 
-        <div class="card">
-          <div class="row-between">
-            <div>
-              <h3 class="card-h">⚡ MoMo Vay Nhanh</h3>
-              <div class="muted-sm" style="margin:2px 0">Điểm minh bạch ${cfo.vay_nhanh.transparency_score}/100 · QR ${cfo.vay_nhanh.momo_qr_ratio_pct}%</div>
-            </div>
-            <div style="text-align:right">
-              <strong style="font-size:16px;color:var(--momo-magenta)">${fmtVnd(cfo.vay_nhanh.unlocked_limit)}</strong>
-              <div class="muted-sm" style="margin:0">${cfo.vay_nhanh.apr_pct}%/năm</div>
-            </div>
-          </div>
-        </div>
       `;
     }
   } else if (tab === "safety") {
@@ -3280,6 +3521,8 @@ async function askCashflowRag(customQuestion = null) {
   }
   appState.cfoRagResult = data;
   appState.cfoRagStale = false;
+  appState.cfoRagRevealKey = `rag-${Date.now()}`;
+  window.MoniReveal && MoniReveal.expect(appState.cfoRagRevealKey);
   renderOwnerPhone();
 }
 
@@ -3379,6 +3622,12 @@ async function sendMoniChat(customMsg = null, contextObj = null) {
   }
   appState.moniConversationId = data.conversation_id;
   appState.moniModeNote = data.model_status || "";
+  // Tin trả lời mới = tin Moni cuối cùng SAU khi tải lại cuộc trò chuyện (số tin Moni phải tăng)
+  const botsBefore = (appState.moniMessages || []).filter((m) => m.role !== "user").length;
+  window.MoniReveal && MoniReveal.expectWhen(() => {
+    const bots = (appState.moniMessages || []).filter((m) => m.role !== "user");
+    return bots.length > botsBefore ? `moni-${bots[bots.length - 1].id}` : null;
+  });
   await Promise.all([openMoniConversation(data.conversation_id), loadMoniConversations()]);
   const feed = document.getElementById("moniChatFeed");
   if (feed) feed.scrollTop = feed.scrollHeight;
@@ -3421,7 +3670,46 @@ async function askCopilotPlanner(customQuestion = null) {
     return showToast(data?.detail || "Không phân tích được kế hoạch.");
   }
   appState.copilotPlanResult = data;
+  appState.copilotRevealKey = `plan-${Date.now()}`;
+  window.MoniReveal && MoniReveal.expect(appState.copilotRevealKey);
+  appState.copilotAdvice = null;
   renderOwnerPhone();
+  if ((data.options || []).length) requestPlanAdvice(q, data);
+}
+
+// Moni cố vấn: mô hình mạnh duyệt các phương án vừa lập (kèm vài câu Hỏi đáp gần nhất). Chỉ góp ý, người bấm.
+async function requestPlanAdvice(question, plan) {
+  appState.copilotAdvice = { loading: true, plan };
+  renderOwnerPhone();
+  const { ok, data } = await apiRequest("/api/v1/copilot/advise", {
+    method: "POST",
+    body: JSON.stringify({ question, options: plan.options, conversation_id: appState.moniConversationId || null }),
+  });
+  if (appState.copilotPlanResult !== plan) return; // người dùng đã hỏi câu khác
+  appState.copilotAdvice = ok && data?.ok ? { ...data, plan } : { failed: true, reason: data?.reason, plan };
+  if (appState.ownerTab === "copilot" && appState.moniSubTab === "planner") renderOwnerPhone();
+}
+
+function renderPlanAdviceCard(res) {
+  const adv = appState.copilotAdvice;
+  if (!adv || adv.plan !== res) return "";
+  if (adv.loading) {
+    return `<div class="card advisor-card">${moniThinking(["Cố vấn đang đọc các phương án", "Đang đối chiếu với số liệu của quán", "Đang tìm rủi ro bị bỏ sót"])}</div>`;
+  }
+  if (adv.failed) return `<div class="card advisor-card"><div class="muted-sm" style="margin:0">${esc(adv.reason || "Cố vấn chưa phản hồi, bạn vẫn có thể tự chọn phương án.")}</div></div>`;
+  const rec = (res.options || []).find((o) => o.option_id === adv.recommended_option_id);
+  const list = (title, items) => items?.length ? `<div class="advisor-h">${title}</div><ul class="advisor-list">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+  return `
+    <div class="card advisor-card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🧭 Moni cố vấn</h3>
+        ${rec ? `<span class="badge badge-ok">Nên chọn: ${esc(rec.title)}</span>` : ""}
+      </div>
+      <div class="moni-answer">${renderMarkdown(adv.verdict)}</div>
+      ${list("Rủi ro cần để ý", adv.risks)}
+      ${list("Kiểm tra trước khi Áp dụng", adv.check_before)}
+      <div class="muted-sm" style="margin:8px 0 0">Cố vấn chỉ góp ý${adv.used_chat_context ? ", có đọc các câu bạn vừa hỏi Moni" : ""}. Số liệu lấy từ bộ mô phỏng; bạn tự chọn và bấm Áp dụng.</div>
+    </div>`;
 }
 
 function openPlanConfirmSheet(optionIndex) {
@@ -3979,9 +4267,12 @@ function renderStaffPhone() {
         </div>
       </div>
 
+      ${renderPosSyncCard()}
+
       <div class="card">
-        <h3 class="card-h" style="margin-bottom:8px">Thu tiền tại quầy</h3>
-        <div class="quick-chips" style="margin-bottom:8px">
+        <details class="more action">
+        <summary>Quán chưa có máy POS? Nhập tay từng đơn</summary>
+        <div class="quick-chips" style="margin:8px 0">
           <button class="qchip" type="button" onclick="document.getElementById('stSaleAmt').value=65000">65k Cà phê</button>
           <button class="qchip" type="button" onclick="document.getElementById('stSaleAmt').value=185000">185k Combo</button>
           <button class="qchip" type="button" onclick="document.getElementById('stSaleAmt').value=450000">450k Bàn nhóm</button>
@@ -4000,6 +4291,7 @@ function renderStaffPhone() {
           <div class="field"><label>Ghi chú đơn</label><input id="stSaleNote" class="input" value="2 Trà sữa + 1 Bánh"/></div>
         </div>
         <button class="btn-emerald btn-full" type="button" onclick="submitStaffSale()">Xác nhận thu tiền đơn</button>
+        </details>
       </div>
 
       <div class="card">${refundCardInner}</div>
@@ -4105,6 +4397,51 @@ function presetStaffRefund(mode) {
     };
   }
   renderStaffPhone();
+}
+
+// ---- Đồng bộ từ máy POS (KiotViet, Sapo...): nhập file CSV xuất ra, không nhập tay từng đơn ----
+function renderPosSyncCard() {
+  const r = appState.posImportResult;
+  const chLabel = { momo_qr: "QR / ví", cash: "Tiền mặt", card: "Thẻ", bank_transfer: "Chuyển khoản" };
+  return `
+    <div class="card">
+      <h3 class="card-h">🔄 Đồng bộ từ máy POS</h3>
+      <div class="muted-sm" style="margin:2px 0 10px">Máy POS (KiotViet, Sapo…) đã ghi phương thức thanh toán của từng hóa đơn. Xuất file CSV báo cáo bán hàng rồi tải lên: Moni tự cộng doanh thu theo kênh, hóa đơn trùng mã tự bỏ qua.</div>
+      <div class="btn-row">
+        <label class="btn-momo" style="flex:1;justify-content:center;cursor:pointer">Tải file CSV từ POS
+          <input type="file" accept=".csv,text/csv" hidden onchange="importPosFile(this.files[0])" /></label>
+        <button class="btn-outline-sm" style="min-height:42px;padding:0 12px" type="button" onclick="importPosSample()">Thử với file mẫu</button>
+      </div>
+      ${r ? `
+        <div class="sheet-summary-box" style="margin-top:10px">
+          <div class="sheet-kv"><span>Đã đồng bộ</span><strong>${r.imported} hóa đơn · ${fmtVnd(r.total)}</strong></div>
+          ${Object.entries(r.totals || {}).map(([k, v]) => `<div class="sheet-kv"><span>${esc(chLabel[k] || k)}</span><strong>${fmtVnd(v)}</strong></div>`).join("")}
+          ${r.skipped_duplicates ? `<div class="sheet-kv"><span>Bỏ qua (đã đồng bộ trước đó)</span><strong>${r.skipped_duplicates} hóa đơn</strong></div>` : ""}
+          ${(r.errors || []).length ? `<div class="muted-sm" style="margin:4px 0 0">${r.errors.map(esc).join(" · ")}</div>` : ""}
+        </div>` : ""}
+      <div class="muted-sm" style="margin:8px 0 0">Bản demo nhập file; kết nối API trực tiếp với POS là bước sau.</div>
+    </div>`;
+}
+
+async function sendPosImport(content, source) {
+  const { ok, data } = await apiRequest("/api/v1/staff/pos-import", { method: "POST", body: JSON.stringify({ content, source }) });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa đọc được file POS.");
+  appState.posImportResult = data;
+  if (data.shift) appState.staffShift = data.shift;
+  showToast(data.imported ? `Đã đồng bộ ${data.imported} hóa đơn, ${fmtVnd(data.total)}.` : "Không có hóa đơn mới (đã đồng bộ trước đó).");
+  renderStaffPhone();
+}
+
+async function importPosFile(file) {
+  if (!file) return;
+  if (file.size > 1_000_000) return showToast("File tối đa 1 MB.");
+  await sendPosImport(await file.text(), (file.name.match(/kiot|sapo/i) || ["POS"])[0]);
+}
+
+async function importPosSample() {
+  const { ok, data } = await apiRequest("/api/v1/staff/pos-import/sample");
+  if (!ok) return showToast("Chưa lấy được file mẫu.");
+  await sendPosImport(data.content, "KiotViet");
 }
 
 async function submitStaffSale() {
@@ -4442,7 +4779,7 @@ async function enterAuthenticatedShell() {
     appState.ownerTab = "cfo";
     appState.selectedPayableGroup = "all";
     appState.cfoDebtTab = "payables";
-    await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary()]);
+    await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary(), loadRecurring()]);
     appState.lastUpdatedAt = new Date();
     appState.lastSyncMs = Date.now();
     renderOwnerPhone();

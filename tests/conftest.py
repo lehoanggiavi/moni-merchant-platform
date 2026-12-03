@@ -6,5 +6,5 @@ Hàm đọc .env của backend chỉ đặt biến chưa có trong môi trườn
 import os
 
 os.environ["MONI_SKIP_DOTENV"] = "1"
-for _key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "DASHSCOPE_API_KEY", "QWEN_API_KEY", "OPENAI_API_KEY"):
+for _key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "DASHSCOPE_API_KEY", "QWEN_API_KEY", "OPENAI_API_KEY", "NVIDIA_API_KEY"):
     os.environ[_key] = ""

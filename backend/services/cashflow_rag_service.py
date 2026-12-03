@@ -23,7 +23,7 @@ from backend.services.cfo_service import (
     load_industry_profiles,
     simulate_cashflow_plan,
 )
-from backend.services.gemini_client import call_gemini_generate_json, embed_texts_gemini
+from backend.services.gemini_client import call_gemini_generate_json, embed_texts
 
 ALLOWED_PLAN_ACTIONS = {
     "withdraw_ttt",
@@ -487,13 +487,14 @@ def retrieve_cashflow_chunks(
     embedding_mode = "lexical_only"
 
     cfg = get_settings()
-    if cfg.gemini_api_key:
+    if cfg.ai_available:
         doc_texts = [f"{c.title}\n{c.text}" for c in chunks]
-        doc_vecs = embed_texts_gemini(doc_texts, task_type="RETRIEVAL_DOCUMENT")
-        q_vecs = embed_texts_gemini([query], task_type="RETRIEVAL_QUERY") if doc_vecs else None
+        # NVIDIA trước, Gemini dự phòng; câu hỏi nhúng bằng ĐÚNG nguồn đã nhúng tài liệu (khác số chiều)
+        doc_vecs, provider = embed_texts(doc_texts, task_type="RETRIEVAL_DOCUMENT")
+        q_vecs = embed_texts([query], task_type="RETRIEVAL_QUERY", provider=provider)[0] if doc_vecs else None
         if doc_vecs and q_vecs and len(doc_vecs) == len(chunks):
             vec_scores = _cosine_similarities(q_vecs[0], doc_vecs)
-            embedding_mode = "gemini_embedding"
+            embedding_mode = f"{provider}_embedding"
 
     scored: List[Tuple[float, int, CashflowChunk]] = []
     for idx, chunk in enumerate(chunks):
@@ -803,18 +804,18 @@ def get_cashflow_rag_status(db: Session, merchant: Merchant, user: User) -> Dict
     chunks, _ = build_cashflow_corpus(db, merchant)
     static_cnt = sum(1 for c in chunks if c.source_type == "policy_kb")
     dynamic_cnt = len(chunks) - static_cnt
-    has_key = bool(cfg.gemini_api_key)
+    has_key = cfg.ai_available
     mode_label = (
-        f"Google Gemini RAG ({cfg.gemini_model} + {cfg.gemini_embedding_model})"
+        f"AI RAG · {cfg.ai_label}"
         if has_key
-        else "RAG Nội bộ Offline (chưa gắn GEMINI_API_KEY)"
+        else "RAG Nội bộ Offline (chưa gắn NVIDIA_API_KEY / GEMINI_API_KEY)"
     )
     return {
         "ok": True,
         "ready": True,
         "has_api_key": has_key,
-        "model": cfg.gemini_model,
-        "embedding_model": cfg.gemini_embedding_model,
+        "model": cfg.nvidia_model if cfg.nvidia_api_key else cfg.gemini_model,
+        "embedding_model": cfg.nvidia_embedding_model if cfg.nvidia_api_key else cfg.gemini_embedding_model,
         "mode_label": mode_label,
         "corpus": {
             "total_chunks": len(chunks),
@@ -863,11 +864,11 @@ def ask_cashflow_rag(
     masked_question = _mask_names_in_text(payload.question, pseudonyms)
     retrieved, embedding_mode = retrieve_cashflow_chunks(masked_question, chunks, top_k=payload.top_k)
 
-    if cfg.gemini_api_key:
+    if cfg.ai_available:
         gen_res, status_note = _generate_gemini_rag_answer(masked_question, retrieved)
     else:
         gen_res = None
-        status_note = "Chưa cấu hình GEMINI_API_KEY — đang dùng RAG truy xuất nội bộ."
+        status_note = "Chưa cấu hình NVIDIA_API_KEY / GEMINI_API_KEY — đang dùng RAG truy xuất nội bộ."
 
     if gen_res is not None:
         engine_mode = "gemini_rag"
@@ -876,7 +877,7 @@ def ask_cashflow_rag(
     else:
         engine_mode = "local_rag_fallback"
         rag_out = _build_local_rag_fallback(payload.question, retrieved, dash)
-        if cfg.gemini_api_key:
+        if cfg.ai_available:
             status_note = f"{status_note} Đã chuyển sang tổng hợp trực tiếp từ {len(retrieved)} nguồn truy xuất."
 
     verified_plan: Optional[Dict[str, Any]] = None
@@ -938,8 +939,9 @@ def ask_cashflow_rag(
     return {
         "ok": True,
         "engine_mode": engine_mode,
-        "model": cfg.gemini_model,
-        "embedding_model": cfg.gemini_embedding_model,
+        # Tên mô hình theo nguồn thực sự đã trả lời (NVIDIA chính, Gemini dự phòng)
+        "model": cfg.nvidia_model if "NVIDIA" in (status_note or "").split("(dự phòng")[0] else cfg.gemini_model,
+        "embedding_model": cfg.nvidia_embedding_model if embedding_mode.startswith("nvidia") else cfg.gemini_embedding_model,
         "embedding_mode": embedding_mode,
         "status_note": status_note,
         "question": payload.question,

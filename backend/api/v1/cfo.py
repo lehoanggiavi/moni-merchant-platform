@@ -62,6 +62,9 @@ def cfo_status(user=Depends(require_roles("owner"))) -> ModuleStatusItem:
 @router.get("/dashboard")
 def read_cfo_dashboard(user=Depends(require_roles("owner")), db: Session = Depends(get_db)):
     merchant = get_owner_merchant(db, user)
+    from backend.services.recurring_service import materialize
+
+    materialize(db, merchant)  # chi cố định hằng tháng -> khoản phải trả của kỳ sắp tới (idempotent)
     return get_cfo_dashboard(db, merchant)
 
 

@@ -8,10 +8,11 @@ primary_region = "sin"
   APP_ENV = "production"
   PORT = "8080"
   DATABASE_URL = "sqlite:////data/moni_v2.db"  # bản tích hợp; moni.db cũ giữ nguyên trên volume
-  SONO_LLM_PROVIDER = "openai_compat"
-  SONO_LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
-  SONO_LLM_MODEL = "gemini-3.5-flash-lite"
-  SONO_DEMO_SESSIONS_PER_HOUR = "30"
+  # AI: NVIDIA NIM là nguồn chính, Gemini là dự phòng (key đặt bằng `fly secrets set`, không ghi ở đây)
+  NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+  NVIDIA_FAST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+  NVIDIA_EMBEDDING_MODEL = "nvidia/nemotron-3.5-embed-1b"
+  GEMINI_MODEL = "gemini-3.5-flash-lite"  # bản flash trả lời >30s với key hiện tại; flash-lite ~2s
 
 [[mounts]]
   source = "moni_data"
