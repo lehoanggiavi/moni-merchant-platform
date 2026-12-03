@@ -531,6 +531,21 @@ async function refreshOwnerData(silent = false) {
   }
 }
 
+// Nút "↻ Làm mới": tải lại số liệu, có trạng thái đang tải và thông báo khi xong.
+async function manualRefreshOwner() {
+  if (appState.manualRefreshing) return;
+  appState.manualRefreshing = true;
+  renderOwnerPhone();
+  const before = appState.lastSyncMs;
+  try {
+    await refreshOwnerData(false);
+  } finally {
+    appState.manualRefreshing = false;
+    renderOwnerPhone();
+  }
+  showToast(appState.lastSyncMs !== before ? "Đã cập nhật số liệu mới nhất." : "Chưa tải được số liệu mới, thử lại sau nhé.");
+}
+
 async function switchOwnerTab(tab) {
   appState.ownerTab = tab;
   syncHashForRole();
@@ -3057,7 +3072,7 @@ function renderOwnerPhone() {
         </div>
         <div class="home-sync-strip">
           <span>Cập nhật lúc ${esc(formatLastUpdated(appState.lastUpdatedAt))}</span>
-          <button class="link-btn-sm" style="font-size:11.5px;padding:0" type="button" onclick="refreshOwnerData(false)">↻ Làm mới</button>
+          <button class="link-btn-sm" style="font-size:11.5px;padding:0" type="button" onclick="manualRefreshOwner()" ${appState.manualRefreshing ? "disabled aria-busy=\"true\"" : ""}>${appState.manualRefreshing ? "Đang làm mới…" : "↻ Làm mới"}</button>
         </div>
       </header>
       <div class="home-body">${bodyHtml}</div>
@@ -3083,7 +3098,7 @@ function renderOwnerPhone() {
         </div>
         <div class="sync-bar">
           <span>Cập nhật lúc ${esc(formatLastUpdated(appState.lastUpdatedAt))}</span>
-          <button class="link-btn-sm" style="font-size:11.5px;padding:0" type="button" onclick="refreshOwnerData(false)">↻ Làm mới</button>
+          <button class="link-btn-sm" style="font-size:11.5px;padding:0" type="button" onclick="manualRefreshOwner()" ${appState.manualRefreshing ? "disabled aria-busy=\"true\"" : ""}>${appState.manualRefreshing ? "Đang làm mới…" : "↻ Làm mới"}</button>
         </div>
       </div>
       <div class="phone-body">${bodyHtml}</div>
