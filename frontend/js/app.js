@@ -2065,7 +2065,7 @@ function renderMoniChatPanel(cfo) {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">💬 Hội thoại cùng Moni AI</h3>
+        <h3 class="card-h">✨ Hội thoại cùng Moni AI</h3>
         <button class="btn-outline-sm" type="button" onclick="startNewMoniConversation()">+ Mới</button>
       </div>
       <div class="row-between" style="gap:6px;margin-bottom:6px">${convSelectHtml}</div>
@@ -2086,7 +2086,7 @@ function renderCopilotTab(cfo) {
   const sub = appState.moniSubTab || "chat";
   const subTabsHtml = `
     <div class="moni-subtabs">
-      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">💬 Hội thoại Moni</button>
+      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">✨ Hội thoại Moni</button>
       <button class="moni-subtab-btn ${sub === "planner" ? "active" : ""}" type="button" onclick="appState.moniSubTab='planner';renderOwnerPhone()">📊 Kế hoạch CFO</button>
     </div>
   `;
