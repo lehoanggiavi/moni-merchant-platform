@@ -1530,6 +1530,17 @@ const MONI_TOOL_LABELS = {
 // Nhãn công khai cho câu trả lời AI: luôn là "Moni AI", không lộ tên mô hình.
 const MONI_AI_BADGE = "✨ Moni AI";
 
+// Lối tắt sang Moni (Hỏi đáp) kèm ngữ cảnh của tab: AI chỉ còn một chỗ là tab Moni.
+function renderAskMoniShortcut(title, questions, tab) {
+  return `
+    <div class="card">
+      <h3 class="card-h">✨ ${esc(title)}</h3>
+      <div class="quick-chips" style="margin-top:8px">
+        ${questions.map((q) => `<button class="qchip" type="button" onclick="askMoniWithContext(${esc(JSON.stringify(q))}, {current_tab:'${esc(tab)}'})">${esc(q)}</button>`).join("")}
+      </div>
+    </div>`;
+}
+
 function renderCashflowRagSection(cfo) {
   const st = appState.cfoRagStatus;
   const res = appState.cfoRagResult;
@@ -2145,7 +2156,7 @@ function renderMoniChatPanel(cfo) {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">✨ Hội thoại cùng Moni AI</h3>
+        <h3 class="card-h">💬 Hỏi Moni</h3>
         <button class="btn-outline-sm" type="button" onclick="startNewMoniConversation()">+ Mới</button>
       </div>
       <div class="row-between" style="gap:6px;margin-bottom:6px">${convSelectHtml}</div>
@@ -2166,8 +2177,8 @@ function renderCopilotTab(cfo) {
   const sub = appState.moniSubTab || "chat";
   const subTabsHtml = `
     <div class="moni-subtabs">
-      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">✨ Hội thoại Moni</button>
-      <button class="moni-subtab-btn ${sub === "planner" ? "active" : ""}" type="button" onclick="appState.moniSubTab='planner';renderOwnerPhone()">📊 Kế hoạch CFO</button>
+      <button class="moni-subtab-btn ${sub === "chat" ? "active" : ""}" type="button" onclick="appState.moniSubTab='chat';renderOwnerPhone()">💬 Hỏi đáp</button>
+      <button class="moni-subtab-btn ${sub === "planner" ? "active" : ""}" type="button" onclick="appState.moniSubTab='planner';renderOwnerPhone()">📊 Lập phương án</button>
     </div>
   `;
   if (sub === "chat") {
@@ -2248,13 +2259,12 @@ function renderCopilotTab(cfo) {
     ${subTabsHtml}
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">✨ Trợ lý Lập kế hoạch Moni CFO</h3>
+        <h3 class="card-h">📊 Lập phương án</h3>
         <span class="badge badge-pink">${fc?.model_meta?.observed_days || 0} ngày lịch sử</span>
       </div>
       ${alertStrip}
-      <div class="muted-sm">Hỏi theo tình huống kinh doanh thật: Moni lập phương án từ số liệu của quán và chạy mô phỏng lại để kiểm chứng.</div>
+      <div class="muted-sm">Dùng khi thiếu tiền hoặc cần quyết định: Moni đưa 2–3 phương án, mô phỏng lại từng phương án trên số liệu của quán, bạn chọn rồi bấm Áp dụng. Hỏi đáp thông thường ở mục Hỏi đáp.</div>
       <div class="quick-chips" style="margin:8px 0 10px">
-        <button class="qchip" type="button" onclick="askCopilotPlanner('Năm nay quán có phải đóng thuế không, bao giờ chạm ngưỡng 1 tỷ?')">🧾 Thuế năm nay?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Tuần tới trả lương thì còn đủ tiền nhập hàng không?')">💼 Lương &amp; nhập hàng?</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Lập phương án xử lý thiếu hụt dòng tiền 14 ngày tới và xếp thứ tự ưu tiên')">🛟 Gỡ thiếu hụt 14 ngày</button>
         <button class="qchip" type="button" onclick="askCopilotPlanner('Nên thu nợ khách hay thương lượng giãn hóa đơn nào trước?')">⚖️ So sánh phương án</button>
@@ -2427,7 +2437,11 @@ function renderOwnerPhone() {
           ${renderForecastSvg(cfo.forecast.days)}
         </div>
 
-        ${renderCashflowRagSection(cfo)}
+        ${renderAskMoniShortcut("Hỏi Moni về dòng tiền", [
+          "Tuần sau có ngày nào thiếu tiền không?",
+          "Nên trả hóa đơn nào trước?",
+          "Có nên gửi tiền rảnh vào Túi Thần Tài không?",
+        ], "cfo")}
 
         <div class="card">
           <div class="row-between">
