@@ -283,3 +283,36 @@ details.more.action + details.more.action { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   .moni-thinking-steps span { animation: none; } .moni-thinking-steps span:first-child { opacity: 1; }
 }
+
+/* ================= Câu trả lời của Moni: kiểu trợ lý AI hiện đại ================= */
+/* Tin nhắn Moni không đóng khung bong bóng: đọc như một trang, rộng hết khung chat */
+.moni-msg-bot { align-self: stretch; max-width: 100%; background: transparent; border: 0; padding: 2px 2px 4px; font-size: 14px; }
+.moni-msg-user { font-size: 13.5px; padding: 9px 13px; }
+.moni-chat-feed { gap: 14px; max-height: 460px; }
+.moni-answer { background: var(--ok-bg); border-radius: var(--r-md); padding: 12px 14px; }
+
+.md { font-size: 14px; line-height: 1.62; color: #26262e; overflow-wrap: anywhere; }
+.md > * + * { margin-top: 10px; }
+.md p { margin: 0; }
+.md strong { font-weight: 700; color: var(--ink); }
+.md em { font-style: italic; }
+.md a { color: var(--momo-magenta); text-decoration: underline; text-underline-offset: 2px; }
+.md code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; background: #f1eff3; border-radius: 4px; padding: 1px 5px; }
+.md-h { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.01em; color: var(--ink); margin-top: 14px; }
+.md > .md-h:first-child { margin-top: 0; }
+.md-h1 { font-size: 17px; } .md-h2 { font-size: 16px; } .md-h3, .md-h4 { font-size: 15px; }
+.md-list { margin: 0; padding-left: 20px; }
+.md-list li { margin: 3px 0; padding-left: 2px; }
+.md-list li::marker { color: var(--momo-magenta); font-weight: 700; }
+.md-list ul { margin: 3px 0; padding-left: 18px; }
+.md-list ul li::marker { color: #b9a3b3; }
+.md-hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.md-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--momo-magenta); background: #faf6f9; border-radius: 0 var(--r-sm) var(--r-sm) 0; color: #44404a; }
+/* Bảng: viền mảnh, tiêu đề nền nhạt, cột số căn phải, cuộn ngang khi hẹp */
+.md-table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.md-table table { border-collapse: collapse; width: 100%; font-size: 12px; line-height: 1.4; font-feature-settings: "tnum" 1; }
+.md-table th { background: #f6f5f8; font-weight: 600; color: #4a4a57; text-align: left; white-space: nowrap; }
+.md-table th, .md-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.md-table td { min-width: 64px; }
+.md-table tr:last-child td { border-bottom: 0; }
+.md-table .num { text-align: right; white-space: nowrap; }

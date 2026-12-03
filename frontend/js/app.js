@@ -89,6 +89,84 @@ function fmtRichText(str) {
     .replace(/\n/g, "<br/>");
 }
 
+// Hiển thị câu trả lời AI kiểu markdown (tiêu đề, danh sách, bảng, in đậm, code, trích dẫn, link) một cách AN TOÀN:
+// escape toàn bộ HTML trước, sau đó mới dựng thẻ từ cú pháp markdown; link chỉ nhận http(s).
+function mdInline(text) {
+  let t = esc(text);
+  const codes = [];
+  t = t.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  t = t
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_]+?)__/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,:;!?]|$)/g, "$1<em>$2</em>")
+    .replace(/(^|[\s(])_([^_\s][^_]*?)_(?=[\s).,:;!?]|$)/g, "$1<em>$2</em>");
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
+}
+
+function renderMarkdown(src) {
+  const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(l);
+  const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  const isNum = (c) => /^[-+−]?[\d.,]+\s*(đ|%|tr|tỷ|k|VNĐ|VND)?$/i.test(c.replace(/<[^>]+>/g, "").trim());
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    // Bảng: dòng tiêu đề + dòng phân cách
+    if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const head = cells(line); i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) { rows.push(cells(lines[i])); i++; }
+      const numCol = head.map((_, c) => rows.length > 0 && rows.every((r) => !r[c] || isNum(r[c])));
+      out.push(`<div class="md-table"><table><thead><tr>${head.map((h, c) => `<th${numCol[c] ? ' class="num"' : ""}>${mdInline(h)}</th>`).join("")}</tr></thead><tbody>${
+        rows.map((r) => `<tr>${head.map((_, c) => `<td${numCol[c] ? ' class="num"' : ""}>${mdInline(r[c] || "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      continue;
+    }
+    const h = line.match(/^\s*(#{1,4})\s+(.*)$/);
+    if (h) { out.push(`<div class="md-h md-h${h[1].length}">${mdInline(h[2].replace(/\s*#+\s*$/, ""))}</div>`); i++; continue; }
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { out.push('<hr class="md-hr"/>'); i++; continue; }
+    if (/^\s*>/.test(line)) {
+      const q = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
+      out.push(`<blockquote class="md-quote">${q.map(mdInline).join("<br/>")}</blockquote>`);
+      continue;
+    }
+    if (/^\s*([-*•+]|\d+[.)])\s+/.test(line)) {
+      // Danh sách (2 cấp theo thụt lề), giữ đúng loại có số / không số
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const items = [];
+      while (i < lines.length && (/^\s*([-*•+]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+        const l = lines[i];
+        const m = l.match(/^(\s*)([-*•+]|\d+[.)])\s+(.*)$/);
+        // Đổi loại danh sách ở cấp ngoài cùng (gạch đầu dòng <-> có số) thì mở danh sách mới
+        if (m && items.length && m[1].length < 2 && /^\d/.test(m[2]) !== ordered) break;
+        if (m) items.push({ lvl: m[1].replace(/\t/g, "  ").length >= 2 ? 1 : 0, text: m[3], num: /^\d/.test(m[2]) ? parseInt(m[2], 10) : null });
+        else items[items.length - 1].text += " " + l.trim();
+        i++;
+      }
+      let html = "", open = 0;
+      const tag = ordered ? "ol" : "ul";
+      items.forEach((it) => {
+        if (it.lvl > open) { html += "<ul>"; open = 1; }
+        else if (it.lvl < open) { html += "</ul>"; open = 0; }
+        // Giữ đúng số AI đã viết (danh sách bị tách bởi đoạn/danh sách con vẫn đánh 1, 2, 3...)
+        html += `<li${ordered && it.lvl === 0 && it.num ? ` value="${it.num}"` : ""}>${mdInline(it.text)}</li>`;
+      });
+      if (open) html += "</ul>";
+      out.push(`<${tag} class="md-list">${html}</${tag}>`);
+      continue;
+    }
+    // Đoạn văn: gộp các dòng liền nhau, xuống dòng đơn giữ <br>
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^\s*(#{1,4}\s|>|([-*•+]|\d+[.)])\s+)/.test(lines[i])
+           && !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))) { para.push(lines[i]); i++; }
+    out.push(`<p>${para.map(mdInline).join("<br/>")}</p>`);
+  }
+  return `<div class="md">${out.join("")}</div>`;
+}
+
 function fmtVnd(val) {
   const num = Math.round(Number(val) || 0);
   return num.toLocaleString("vi-VN") + "đ";
@@ -1522,7 +1600,7 @@ function renderCashflowRagSection(cfo) {
           <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? MONI_AI_BADGE : "🧮 Tính trực tiếp"}</span>
           <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Embedding + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
         </div>
-        <div class="callout callout-blue" style="margin-bottom:4px">${fmtRichText(res.answer)}</div>
+        <div class="moni-answer">${renderMarkdown(res.answer)}</div>
         ${metricsHtml}
         ${recsHtml}
         ${planHtml}
@@ -2008,10 +2086,10 @@ function renderMoniChatPanel(cfo) {
           return `
             <div class="moni-msg-bot">
               <div class="row-between" style="margin-bottom:4px">
-                <strong style="font-size:11.5px;color:var(--momo-magenta)">Moni AI</strong>
-                <span class="badge badge-pink" style="font-size:10px">${modeLabel}</span>
+                <strong style="font-size:12px;color:var(--momo-magenta);display:inline-flex;align-items:center;gap:4px">${MoniIcons.svg("sparkle")} Moni</strong>
+                ${m.mode === "gemini_tools" ? "" : `<span class="badge badge-pink" style="font-size:10px">${modeLabel}</span>`}
               </div>
-              <div>${fmtRichText(m.content)}</div>
+              ${renderMarkdown(m.content)}
               ${toolBadges}
               ${srcToggle}
               ${srcPanel}
@@ -2116,10 +2194,8 @@ function renderCopilotTab(cfo) {
             ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" || res.engine_mode === "qwen_structured" ? MONI_AI_BADGE : "🧮 Lập kế hoạch đối chiếu"}
           </span>
         </div>
-        <div class="callout callout-blue" style="margin-bottom:6px">
-          <strong>Trả lời trực tiếp:</strong> ${esc(res.direct_answer)}
-        </div>
-        <div class="muted-sm" style="margin-bottom:0"><strong>Căn cứ số liệu:</strong> ${esc(res.diagnosis)}</div>
+        <div class="moni-answer">${renderMarkdown(res.direct_answer)}</div>
+        ${res.diagnosis ? `<div class="muted-sm" style="margin:6px 0 0"><strong>Căn cứ số liệu:</strong> ${esc(res.diagnosis)}</div>` : ""}
       </div>
 
       ${(res.options || [])

@@ -92,8 +92,15 @@ NGUYÊN TẮC BẮT BUỘC:
 4. Hai nguyên tắc nghiệp vụ cốt lõi:
    - Nguyên tắc 1 (An toàn ≠ Mất nợ): Hóa đơn đang `on_hold_verification` hoặc `disputed` VẪN được tính vào nghĩa vụ phải trả trong dự báo dòng tiền 14 ngày.
    - Nguyên tắc 2 (An toàn ≠ Hợp lệ thuế): Khoản chi tiền mặt từ 5.000.000đ trở lên (`cash_over_5m_warn`) hoặc thiếu hóa đơn hợp lệ sẽ không đủ điều kiện khấu trừ/chi phí hợp lệ theo NĐ 68/2026 & NĐ 141/2026.
-5. Cách trình bày:
-   - Trả lời bằng tiếng Việt tự nhiên, ngắn gọn, đi thẳng vào vấn đề, dùng bullet rõ ràng, có con số cụ thể và gợi ý bước tiếp theo thực tế cho chủ quán."""
+5. Cách trình bày (giao diện hiển thị Markdown):
+   - Trả lời bằng tiếng Việt tự nhiên, ngắn gọn, đi thẳng vào vấn đề, dùng bullet rõ ràng, có con số cụ thể và gợi ý bước tiếp theo thực tế cho chủ quán.
+   - Mở đầu bằng 1 câu trả lời thẳng câu hỏi (có con số chính in **đậm**). Sau đó mới tới chi tiết.
+   - Tối đa khoảng 180 từ. Chỉ dùng tiêu đề ngắn (### …) khi câu trả lời có từ 2 phần trở lên; tiêu đề viết hoa chữ đầu, KHÔNG viết hoa cả câu.
+   - Liệt kê từ 3 khoản có cùng cột (ngày, đối tác, số tiền) thì dùng bảng Markdown; còn lại dùng gạch đầu dòng, tối đa 5 ý mỗi nhóm.
+   - Kết thúc bằng mục "Nên làm tiếp" gồm 1–3 bước, đánh số.
+   - KHÔNG dùng tên trường hay mã kỹ thuật (on_hold_verification, disputed, cash_over_5m_warn, vay_nhanh, tên hàm/tool...). Diễn đạt bằng lời: "đang giữ để xác minh", "đang tranh chấp", "chi tiền mặt từ 5 triệu", "Vay Nhanh".
+   - Không dùng emoji. Số tiền viết kiểu Việt: 12.500.000đ hoặc 12,5 triệu.
+   - Chỉ nêu quy định, ngưỡng, hạn nộp khi công cụ trả về; không tự suy ra (ví dụ ngưỡng 5 triệu áp cho MỖI khoản chi tiền mặt, không phải theo ngày)."""
 
 GEMINI_FUNCTION_DECLARATIONS: List[Dict[str, Any]] = [
     {
