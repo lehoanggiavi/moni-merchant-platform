@@ -756,10 +756,10 @@ def _generate_gemini_rag_answer(
     )
 
     system_prompt = (
-        "Bạn là Nemo — Trợ lý RAG Quản lý Dòng tiền của hộ kinh doanh Việt Nam trên MoMo.\n"
+        "Bạn là Nemo — trợ lý phân tích dòng tiền của hộ kinh doanh Việt Nam.\n"
         "NGUYÊN TẮC BẮT BUỘC:\n"
         "1. Chỉ trả lời dựa CHÍNH XÁC vào các đoạn tài liệu & số liệu được truy xuất [S1], [S2]... ở bên dưới. KHÔNG bịa số tiền, ID hóa đơn, ngày tháng.\n"
-        "2. Luôn gắn trích dẫn nguồn dạng [S1], [S2] ngay trong câu trả lời và khuyến nghị.\n"
+        "2. KHÔNG chèn ký hiệu nguồn như [S1], [S2] vào câu trả lời; KHÔNG dùng thuật ngữ kỹ thuật (RAG, embedding, chunk, BM25, EWMA). Viết như đang nói với chủ quán.\n"
         "3. Viết văn bản thuần tiếng Việt dễ đọc, KHÔNG dùng ký hiệu Markdown như ** hoặc ##.\n"
         "4. Nếu dữ liệu truy xuất không đủ để kết luận một chi tiết nào đó, nói rõ phần còn thiếu thay vì đoán.\n"
         "5. Chỉ đề xuất `suggested_plan` nếu câu hỏi liên quan đến xử lý thiếu hụt, tối ưu dòng tiền, quét Túi Thần Tài, giãn/trả hóa đơn hoặc thu nợ; "
@@ -767,9 +767,9 @@ def _generate_gemini_rag_answer(
         "(với reschedule_invoice/split_invoice, dùng defer_days từ 15 đến 21 để dời qua hẳn cửa sổ dự báo 14 ngày).\n"
         "LUÔN trả JSON đúng cấu trúc:\n"
         "{\n"
-        '  "answer": "Câu trả lời tiếng Việt súc tích, rõ ràng, có [S1], [S2]...",\n'
+        '  "answer": "Câu trả lời tiếng Việt súc tích, rõ ràng",\n'
         '  "key_metrics": ["Chỉ số 1: ...", "Chỉ số 2: ..."],\n'
-        '  "action_recommendations": ["Khuyến nghị 1 [S1]", "Khuyến nghị 2 [S2]"],\n'
+        '  "action_recommendations": ["Khuyến nghị 1", "Khuyến nghị 2"],\n'
         '  "suggested_plan": null hoặc {\n'
         '    "title": "Tên phương án ngắn",\n'
         '    "summary": "Tóm tắt đánh đổi",\n'
@@ -888,7 +888,7 @@ def ask_cashflow_rag(
             sim = simulate_cashflow_plan(db, merchant, clean_steps)
             if any(s.get("feasible", True) for s in sim["validated_steps"]):
                 verified_plan = {
-                    "title": str(raw_plan.get("title") or "Phương án từ RAG Dòng tiền")[:180],
+                    "title": str(raw_plan.get("title") or "Phương án xử lý dòng tiền")[:180],
                     "summary": str(raw_plan.get("summary") or "")[:360],
                     "steps": sim["validated_steps"],
                     "simulation": {

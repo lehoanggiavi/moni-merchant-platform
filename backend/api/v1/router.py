@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
 from backend.core.database import get_db
+from fastapi.security import HTTPAuthorizationCredentials
+from backend.core.security import bearer_scheme, get_current_user
 from backend.schemas.common import ModuleStatusItem
 from backend.services.audit_service import write_audit_log
 from backend.services.bootstrap_service import DEMO_MERCHANT_IDS, reset_demo_data
@@ -148,7 +150,7 @@ def read_system_env():
     cfg = get_settings()
     return {
         "app_env": cfg.app_env,
-        "demo_reset_enabled": cfg.app_env == "development",
+        "demo_reset_enabled": cfg.app_env == "development" or cfg.demo_reset_owner_only,
         "demo_merchant_ids": list(DEMO_MERCHANT_IDS),
     }
 
@@ -157,14 +159,23 @@ def read_system_env():
 def reset_demo_endpoint(
     payload: Optional[ResetDemoRequest] = Body(default=None),
     db: Session = Depends(get_db),
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ):
     cfg = get_settings()
-    if cfg.app_env != "development":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ cho phép Reset dữ liệu mẫu ở chế độ development.",
-        )
     mid = payload.merchant_id if payload is not None else None
+    if cfg.app_env != "development":
+        if not cfg.demo_reset_owner_only:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Chỉ cho phép Reset dữ liệu mẫu ở chế độ development.",
+            )
+        # Bản chạy cho giám khảo: phải đăng nhập chủ quán, chỉ đặt lại đúng quán mẫu của mình.
+        user = get_current_user(creds=creds, db=db)
+        if user.role != "owner" or not user.merchant_id or mid != user.merchant_id or mid not in DEMO_MERCHANT_IDS:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Chỉ chủ quán mẫu được đặt lại dữ liệu của chính quán mình.",
+            )
     res = reset_demo_data(db, merchant_id=mid)
     write_audit_log(db, "dev-demo", "system", "RESET_DEMO_DATA", "/api/v1/system/reset-demo", 200, mid, str(res["message"]))
     return res

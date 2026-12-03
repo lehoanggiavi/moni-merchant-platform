@@ -1725,24 +1725,27 @@ function renderAskMoniShortcut(title, questions, tab) {
     </div>`;
 }
 
+// Bỏ ký hiệu nguồn kiểu [S1], [S2, S3] khỏi câu chữ hiển thị cho chủ quán.
+function stripSourceRefs(text) {
+  return String(text || "").replace(/\s*\[S\d+(?:\s*,\s*S?\d+)*\]/g, "");
+}
+
 function renderCashflowRagSection(cfo) {
   const st = appState.cfoRagStatus;
   const res = appState.cfoRagResult;
   const hasKey = Boolean(st?.has_api_key);
   const modelName = st?.model || "gemini-3.5-flash";
-  const corpusCnt = st?.corpus?.total_chunks ?? 0;
 
   let resultHtml = "";
   if (appState.cfoRagLoading) {
     resultHtml = `<div style="margin-top:10px">${moniThinking(["Đang tìm trong sổ quỹ và dự báo 14 ngày", "Đang so các khoản phải trả", "Đang soạn câu trả lời"])}</div>`;
   } else if (res) {
     const isGemini = res.engine_mode === "gemini_rag";
-    const stats = res.retrieval_stats || {};
     const metricsHtml = (res.key_metrics || []).length
-      ? `<div class="rag-metrics">${res.key_metrics.map((m) => `<span class="rag-metric-pill">${esc(m)}</span>`).join("")}</div>`
+      ? `<div class="rag-metrics">${res.key_metrics.map((m) => `<span class="rag-metric-pill">${esc(stripSourceRefs(m))}</span>`).join("")}</div>`
       : "";
     const recsHtml = (res.action_recommendations || []).length
-      ? `<div style="margin-top:8px;font-size:12px"><strong>Khuyến nghị hành động:</strong>${res.action_recommendations.map((r) => `<div style="margin-top:3px">• ${esc(r)}</div>`).join("")}</div>`
+      ? `<div style="margin-top:8px;font-size:12px"><strong>Khuyến nghị hành động:</strong>${res.action_recommendations.map((r) => `<div style="margin-top:3px">• ${esc(stripSourceRefs(r))}</div>`).join("")}</div>`
       : "";
 
     let planHtml = "";
@@ -1771,10 +1774,7 @@ function renderCashflowRagSection(cfo) {
           .map(
             (s) => `
             <div class="rag-source-item">
-              <div class="row-between">
-                <strong>[${esc(s.ref)}] ${esc(s.title)}</strong>
-                <span class="badge badge-pink">${esc(s.source_type)} · ${s.score}</span>
-              </div>
+              <strong>${esc(s.title)}</strong>
               <div class="muted-sm" style="margin:3px 0 0;font-size:11px">${esc(s.snippet)}</div>
             </div>
           `
@@ -1787,23 +1787,19 @@ function renderCashflowRagSection(cfo) {
       : "";
 
     const staleBannerHtml = appState.cfoRagStale
-      ? `<div class="callout callout-warn" style="margin-bottom:8px">⚠️ Số dư hoặc công nợ vừa thay đổi sau thời điểm tư vấn. Hãy bấm <strong>Phân tích dòng tiền bằng RAG</strong> để cập nhật số liệu mới nhất.</div>`
+      ? `<div class="callout callout-warn" style="margin-bottom:8px">⚠️ Số dư hoặc công nợ vừa thay đổi sau thời điểm tư vấn. Bấm <strong>Phân tích dòng tiền</strong> lần nữa để cập nhật.</div>`
       : "";
 
     resultHtml = `
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb">
         ${staleBannerHtml}
-        <div class="row-between" style="margin-bottom:6px">
-          <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? MONI_AI_BADGE : "🧮 Tính trực tiếp"}</span>
-          <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Embedding + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
-        </div>
-        <div class="moni-answer" data-reveal="${esc(appState.cfoRagRevealKey || "")}">${renderMarkdown(res.answer)}</div>
+        <div class="moni-answer" data-reveal="${esc(appState.cfoRagRevealKey || "")}">${renderMarkdown(stripSourceRefs(res.answer))}</div>
         ${metricsHtml}
         ${recsHtml}
         ${planHtml}
         <div style="margin-top:8px">
           <button class="btn-outline-sm" type="button" onclick="appState.cfoRagShowSources=!appState.cfoRagShowSources;renderOwnerPhone()">
-            📚 ${appState.cfoRagShowSources ? "Ẩn" : "Xem"} ${sources.length} nguồn RAG đã truy xuất
+            ${appState.cfoRagShowSources ? "Ẩn" : "Xem"} số liệu đã dùng (${sources.length})
           </button>
           ${sourcesHtml}
         </div>
@@ -1816,12 +1812,10 @@ function renderCashflowRagSection(cfo) {
   return `
     <div class="card rag-card">
       <div class="row-between" style="margin-bottom:4px">
-        <h3 class="card-h">🤖 RAG Quản lý Dòng tiền</h3>
+        <h3 class="card-h">Phân tích dòng tiền</h3>
         <span class="badge ${hasKey ? "badge-ok" : "badge-pink"}">${hasKey ? MONI_AI_BADGE : "🧮 Tính trực tiếp"}</span>
       </div>
-      <div class="muted-sm" style="font-size:11.5px">
-        ${esc(st?.notes || `Truy xuất thông minh ${corpusCnt ? corpusCnt + " nguồn" : "dữ liệu"}: số dư, dự báo 14 ngày, công nợ &amp; quy tắc dòng tiền.`)}
-      </div>
+      <div class="muted-sm" style="font-size:11.5px">Dựa trên số dư, dự báo 14 ngày và công nợ của quán.</div>
       <div class="quick-chips" style="margin:8px 0">
         <button class="qchip" type="button" onclick="askCashflowRag('Tiền thảnh thơi hiện tại bao nhiêu và có nên quét Túi Thần Tài không?')">💧 Túi Thần Tài?</button>
         <button class="qchip" type="button" onclick="askCashflowRag('14 ngày tới có ngày nào âm quỹ không và vì khoản nào?')">📉 Rủi ro âm quỹ?</button>
@@ -1831,7 +1825,7 @@ function renderCashflowRagSection(cfo) {
       <div class="field" style="margin-bottom:8px">
         <textarea id="cfoRagQuestionInput" class="input" rows="2" placeholder="Hỏi về dòng tiền, công nợ, Túi Thần Tài, lô COD...">${esc(appState.cfoRagQuestion)}</textarea>
       </div>
-      <button class="btn-momo btn-full" type="button" onclick="askCashflowRag()">Phân tích dòng tiền bằng RAG</button>
+      <button class="btn-momo btn-full" type="button" onclick="askCashflowRag()">Phân tích dòng tiền</button>
       ${resultHtml}
     </div>
   `;
@@ -3953,7 +3947,7 @@ async function askCashflowRag(customQuestion = null) {
   appState.cfoRagLoading = false;
   if (!ok) {
     renderOwnerPhone();
-    return showToast(data?.detail || "Không truy xuất được RAG dòng tiền.");
+    return showToast(data?.detail || "Chưa phân tích được dòng tiền, thử lại sau nhé.");
   }
   appState.cfoRagResult = data;
   appState.cfoRagStale = false;
