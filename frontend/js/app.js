@@ -1799,6 +1799,20 @@ async function removeRecurring(id) {
   renderOwnerPhone();
 }
 
+// Đoán nhóm chi theo tên khoản (người dùng vẫn đổi được): lương -> nhóm lương; điện/nước/thuê -> mặt bằng
+function guessRecurringGroup(name) {
+  const sel = document.getElementById("recGroup");
+  if (!sel) return;
+  const n = name.toLowerCase();
+  const codes = [...sel.options].map((o) => o.value);
+  const pick = (re, list) => re.test(n) && list.find((c) => codes.includes(c));
+  const code = pick(/lương|luong|thưởng|hoa hồng|nhân viên|thợ/, ["luong", "luong_tho"])
+    || pick(/điện|nước|thuê|mặt bằng|internet|wifi|rác/, ["mat_bang", "kho_bai"])
+    || pick(/quảng cáo|ship|giao hàng/, ["phi_ship_quang_cao"])
+    || pick(/kho|đóng gói/, ["kho_bai"]);
+  if (code) sel.value = code;
+}
+
 function renderRecurringCard(cfo) {
   const r = appState.recurring || { items: [], monthly_total: 0 };
   const groups = cfo?.profile?.payable_groups || [];
@@ -1825,13 +1839,13 @@ function renderRecurringCard(cfo) {
       <details class="more action" ${appState.recurringFormOpen || !r.items.length ? "open" : ""}>
         <summary>Thêm khoản chi cố định</summary>
         <form onsubmit="addRecurring(event)" style="margin-top:8px">
-          <div class="field" style="margin-bottom:6px"><label for="recName">Tên khoản</label><input id="recName" class="input" maxlength="120" placeholder="VD: Lương nhân viên, Tiền điện" /></div>
+          <div class="field" style="margin-bottom:6px"><label for="recName">Tên khoản</label><input id="recName" class="input" maxlength="120" placeholder="VD: Lương nhân viên, Tiền điện" oninput="guessRecurringGroup(this.value)" /></div>
           <div class="row-2">
             <div class="field" style="margin-bottom:6px"><label for="recAmt">Số tiền (đ)</label><input id="recAmt" class="input" inputmode="numeric" placeholder="VD: 9200000" /></div>
             <div class="field" style="margin-bottom:6px"><label for="recDay">Ngày trả</label><input id="recDay" class="input" type="number" min="1" max="31" value="5" /></div>
           </div>
           <div class="field" style="margin-bottom:8px"><label for="recGroup">Nhóm chi</label>
-            <select id="recGroup" class="input">${groups.map((g) => `<option value="${esc(g.code)}">${esc(g.label)}</option>`).join("")}</select></div>
+            <select id="recGroup" class="input">${groups.map((g) => `<option value="${esc(g.code)}"${g.code === "mat_bang" ? " selected" : ""}>${esc(g.label)}</option>`).join("")}</select></div>
           <button class="btn-sm-momo" type="submit">Lưu khoản chi cố định</button>
         </form>
       </details>
@@ -4215,9 +4229,12 @@ function renderStaffPhone() {
         </div>
       </div>
 
+      ${renderPosSyncCard()}
+
       <div class="card">
-        <h3 class="card-h" style="margin-bottom:8px">Thu tiền tại quầy</h3>
-        <div class="quick-chips" style="margin-bottom:8px">
+        <details class="more action">
+        <summary>Quán chưa có máy POS? Nhập tay từng đơn</summary>
+        <div class="quick-chips" style="margin:8px 0">
           <button class="qchip" type="button" onclick="document.getElementById('stSaleAmt').value=65000">65k Cà phê</button>
           <button class="qchip" type="button" onclick="document.getElementById('stSaleAmt').value=185000">185k Combo</button>
           <button class="qchip" type="button" onclick="document.getElementById('stSaleAmt').value=450000">450k Bàn nhóm</button>
@@ -4236,6 +4253,7 @@ function renderStaffPhone() {
           <div class="field"><label>Ghi chú đơn</label><input id="stSaleNote" class="input" value="2 Trà sữa + 1 Bánh"/></div>
         </div>
         <button class="btn-emerald btn-full" type="button" onclick="submitStaffSale()">Xác nhận thu tiền đơn</button>
+        </details>
       </div>
 
       <div class="card">${refundCardInner}</div>
@@ -4341,6 +4359,51 @@ function presetStaffRefund(mode) {
     };
   }
   renderStaffPhone();
+}
+
+// ---- Đồng bộ từ máy POS (KiotViet, Sapo...): nhập file CSV xuất ra, không nhập tay từng đơn ----
+function renderPosSyncCard() {
+  const r = appState.posImportResult;
+  const chLabel = { momo_qr: "QR / ví", cash: "Tiền mặt", card: "Thẻ", bank_transfer: "Chuyển khoản" };
+  return `
+    <div class="card">
+      <h3 class="card-h">🔄 Đồng bộ từ máy POS</h3>
+      <div class="muted-sm" style="margin:2px 0 10px">Máy POS (KiotViet, Sapo…) đã ghi phương thức thanh toán của từng hóa đơn. Xuất file CSV báo cáo bán hàng rồi tải lên: Moni tự cộng doanh thu theo kênh, hóa đơn trùng mã tự bỏ qua.</div>
+      <div class="btn-row">
+        <label class="btn-momo" style="flex:1;justify-content:center;cursor:pointer">Tải file CSV từ POS
+          <input type="file" accept=".csv,text/csv" hidden onchange="importPosFile(this.files[0])" /></label>
+        <button class="btn-outline-sm" style="min-height:42px;padding:0 12px" type="button" onclick="importPosSample()">Thử với file mẫu</button>
+      </div>
+      ${r ? `
+        <div class="sheet-summary-box" style="margin-top:10px">
+          <div class="sheet-kv"><span>Đã đồng bộ</span><strong>${r.imported} hóa đơn · ${fmtVnd(r.total)}</strong></div>
+          ${Object.entries(r.totals || {}).map(([k, v]) => `<div class="sheet-kv"><span>${esc(chLabel[k] || k)}</span><strong>${fmtVnd(v)}</strong></div>`).join("")}
+          ${r.skipped_duplicates ? `<div class="sheet-kv"><span>Bỏ qua (đã đồng bộ trước đó)</span><strong>${r.skipped_duplicates} hóa đơn</strong></div>` : ""}
+          ${(r.errors || []).length ? `<div class="muted-sm" style="margin:4px 0 0">${r.errors.map(esc).join(" · ")}</div>` : ""}
+        </div>` : ""}
+      <div class="muted-sm" style="margin:8px 0 0">Bản demo nhập file; kết nối API trực tiếp với POS là bước sau.</div>
+    </div>`;
+}
+
+async function sendPosImport(content, source) {
+  const { ok, data } = await apiRequest("/api/v1/staff/pos-import", { method: "POST", body: JSON.stringify({ content, source }) });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa đọc được file POS.");
+  appState.posImportResult = data;
+  if (data.shift) appState.staffShift = data.shift;
+  showToast(data.imported ? `Đã đồng bộ ${data.imported} hóa đơn, ${fmtVnd(data.total)}.` : "Không có hóa đơn mới (đã đồng bộ trước đó).");
+  renderStaffPhone();
+}
+
+async function importPosFile(file) {
+  if (!file) return;
+  if (file.size > 1_000_000) return showToast("File tối đa 1 MB.");
+  await sendPosImport(await file.text(), (file.name.match(/kiot|sapo/i) || ["POS"])[0]);
+}
+
+async function importPosSample() {
+  const { ok, data } = await apiRequest("/api/v1/staff/pos-import/sample");
+  if (!ok) return showToast("Chưa lấy được file mẫu.");
+  await sendPosImport(data.content, "KiotViet");
 }
 
 async function submitStaffSale() {

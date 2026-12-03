@@ -394,7 +394,7 @@ def get_tax_summary(db: Session, merchant: Merchant, year: Optional[int] = None)
 
 
 # ============================================================== Phân loại dòng tiền (bảng chi tiết, CSV)
-CHANNEL_LABELS = {"momo_qr": "QR MoMo", "cash": "Tiền mặt", "bank_transfer": "Chuyển khoản", "momo_wallet": "Ví MoMo",
+CHANNEL_LABELS = {"momo_qr": "QR MoMo", "cash": "Tiền mặt", "card": "Thẻ", "bank_transfer": "Chuyển khoản", "momo_wallet": "Ví MoMo",
                   "escrow_release": "Giải phóng tiền cọc", "momo_loan": "Khoản vay MoMo", "cod": "COD (sàn đối soát)",
                   "tu_khai": "Tự khai (sổ giấy)"}
 DOC_LABELS = {"tax_eligible": "Có chứng từ, hợp lệ", "ready": "Hợp lệ", "cash_over_5m_warn": "Tiền mặt ≥ 5tr: thiếu chứng từ ngân hàng",
