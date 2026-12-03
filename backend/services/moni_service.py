@@ -76,7 +76,7 @@ ALLOWED_VENDOR_ACTIONS = {
     "resolve_dispute_pay",
 }
 
-SYSTEM_PROMPT = """Bạn là Moni AI — Trợ lý tài chính, an toàn vận hành và thuế hộ kinh doanh trên MoMo dành riêng cho Chủ quán.
+SYSTEM_PROMPT = """Bạn là Nemo — Trợ lý AI hỏi đáp tài chính, an toàn vận hành và thuế hộ kinh doanh trên Moni Merchant (MoMo) dành riêng cho Chủ quán.
 
 NGUYÊN TẮC BẮT BUỘC:
 1. Chỉ nói sự thật theo dữ liệu thật từ tool:
@@ -1029,7 +1029,7 @@ class _MoniToolRuntime:
 
     def _tool_create_action_draft(self, args: Dict[str, Any]) -> Dict[str, Any]:
         action_type = str(args.get("action_type") or "").strip()
-        title = str(args.get("title") or "").strip() or "Đề xuất thao tác Moni AI"
+        title = str(args.get("title") or "").strip() or "Đề xuất thao tác từ Nemo"
         summary = str(args.get("summary") or "").strip()
         payload = args.get("payload") if isinstance(args.get("payload"), dict) else {}
 
@@ -1041,7 +1041,7 @@ class _MoniToolRuntime:
             direction = str(payload.get("direction") or "").strip()
             amount = float(payload.get("amount") or 0.0)
             hold_days = max(1, min(365, int(payload.get("hold_days") or 14)))
-            note = str(payload.get("note") or "Moni AI đề xuất").strip()[:200]
+            note = str(payload.get("note") or "Nemo đề xuất").strip()[:200]
             if direction not in ("in_to_ttt", "out_to_wallet") or amount <= 0:
                 return {"error": "Tham số ttt_sweep cần direction ('in_to_ttt'|'out_to_wallet') và amount > 0."}
             if direction == "out_to_wallet" and float(self.merchant.ttt_balance or 0.0) < amount:
@@ -1171,7 +1171,7 @@ def _run_deterministic_fallback(
     # 0. Cross-merchant isolation guard in deterministic fallback
     other_merchants = [m for m in ("cafe_moc", "taphoa_giahung", "spa_anyen", "shop_linhcod") if m != runtime.merchant.id]
     if any(m in norm for m in other_merchants):
-        return "Moni chỉ được phép truy xuất và trả lời dữ liệu thuộc đúng cửa hàng bạn đang đăng nhập."
+        return "Nemo chỉ được phép truy xuất và trả lời dữ liệu thuộc đúng cửa hàng bạn đang đăng nhập."
 
     # 1. Explicit quick-cash creation request
     if any(k in norm for k in ("ghi thu", "ghi chi", "ghi so", "ban ca phe", "chi mua")) and amt_parsed > 0:
@@ -1186,7 +1186,7 @@ def _run_deterministic_fallback(
         )
         if draft_res.get("draft_created"):
             return (
-                f"Moni đã tạo **đề xuất ghi sổ nháp** cho khoản **{amt_parsed:,.0f}đ** ('{_sanitize_untrusted(message, 100)}').\n"
+                f"Nemo đã tạo **đề xuất ghi sổ nháp** cho khoản **{amt_parsed:,.0f}đ** ('{_sanitize_untrusted(message, 100)}').\n"
                 f"- Chưa có thay đổi nào được ghi vào Ví/Sổ cái.\n"
                 f"- Vui lòng bấm **Xác nhận** bên dưới để hoàn tất ghi sổ."
             )
@@ -1208,7 +1208,7 @@ def _run_deterministic_fallback(
         )
         if draft_res.get("draft_created"):
             return (
-                f"Moni đã chuẩn bị **đề xuất nháp**: **{action_label} {amt_parsed:,.0f}đ**.\n"
+                f"Nemo đã chuẩn bị **đề xuất nháp**: **{action_label} {amt_parsed:,.0f}đ**.\n"
                 f"- Tiền vẫn chưa dịch chuyển cho tới khi bạn bấm **Xác nhận** bên dưới."
             )
         return f"Không thể tạo nháp chuyển Túi Thần Tài: {draft_res.get('error', 'Số dư không đủ.')}"
@@ -1349,7 +1349,7 @@ def _get_owned_conversation(db: Session, merchant: Merchant, user: User, convers
     if conv is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Không tìm thấy cuộc hội thoại Moni thuộc cửa hàng này.",
+            detail="Không tìm thấy cuộc hội thoại Nemo thuộc cửa hàng này.",
         )
     return conv
 
@@ -1677,7 +1677,7 @@ def decide_action_draft(
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Đề xuất đã quá hạn 15 phút. Vui lòng hỏi lại Moni để cập nhật số liệu mới nhất.",
+            detail="Đề xuất đã quá hạn 15 phút. Vui lòng hỏi lại Nemo để cập nhật số liệu mới nhất.",
         )
 
     cur_hash = _compute_snapshot_hash(db, merchant, action_type=draft.action_type)
@@ -1686,7 +1686,7 @@ def decide_action_draft(
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Số dư hoặc công nợ của quán đã thay đổi từ lúc Moni tạo nháp. Vui lòng hỏi lại Moni để xác nhận trên số liệu mới.",
+            detail="Số dư hoặc công nợ của quán đã thay đổi từ lúc Nemo tạo nháp. Vui lòng hỏi lại Nemo để xác nhận trên số liệu mới.",
         )
 
     if clean_key:

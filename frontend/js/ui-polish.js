@@ -16,11 +16,25 @@
   function polish(root) {
     fixMoney(root);
     root.querySelectorAll(".card > .muted-sm:not(.clampable)").forEach((el) => {
+      if (el.closest(".alert-clean, .callout, .moni-draft-card, .sheet-summary-box, [data-no-clamp]")) return;
       if (el.querySelector("input, select, textarea, button, a")) return; // có điều khiển thì không cắt
-      if ((el.textContent || "").length < 110) return;
+      if ((el.textContent || "").length < 130) return;
       el.classList.add("clampable");
+      el.setAttribute("role", "button");
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("aria-expanded", "false");
       el.title = "Bấm để xem đầy đủ";
-      el.addEventListener("click", () => el.classList.toggle("open"));
+      const toggle = () => {
+        const open = el.classList.toggle("open");
+        el.setAttribute("aria-expanded", String(open));
+      };
+      el.addEventListener("click", toggle);
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          toggle();
+        }
+      });
     });
   }
   let queued = false;

@@ -92,7 +92,7 @@ def _call_llm_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Optio
         return None, "deterministic_fallback", "Chưa cấu hình NVIDIA_API_KEY / GEMINI_API_KEY hoặc DASHSCOPE_API_KEY — đang dùng bộ lập kế hoạch đối chiếu nội bộ."
 
     system_prompt = (
-        "Bạn là Giám đốc Tài chính AI (Moni CFO) hỗ trợ hộ kinh doanh Việt Nam trên MoMo.\n"
+        "Bạn là Marlin — Trợ lý AI lập kế hoạch & Giám đốc Tài chính nâng cao trên Moni Merchant hỗ trợ hộ kinh doanh Việt Nam trên MoMo.\n"
         "NHIỆM VỤ: Dựa CHÍNH XÁC vào snapshot JSON số liệu thật (không bịa ID, không bịa số dư), trả lời câu hỏi của chủ quán "
         "và đề xuất 2 đến 3 phương án hành động có thể kiểm chứng lại bằng máy tính dòng tiền.\n"
         "Chỉ dùng các action_type sau:\n"
@@ -136,9 +136,10 @@ def _call_llm_structured(snapshot: Dict[str, Any], question: str) -> Tuple[Optio
         parsed, note = call_gemini_generate_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
+            nvidia_model=cfg.nvidia_model,
             temperature=0.2,
             thinking_level="LOW",
-            timeout=20.0,
+            timeout=35.0,
         )
         if parsed and isinstance(parsed.get("options"), list) and parsed["options"]:
             return parsed, "gemini_structured", f"{note} Structured Output + Bộ tính CFO kiểm chứng."
@@ -601,7 +602,7 @@ def parse_and_record_quick_cash(
         direction=direction,
         amount=amt,
         channel=channel,
-        counterparty="Ghi nhanh Moni" if direction == "in" else "Chi vặt tại quán",
+        counterparty="Ghi nhanh Nemo" if direction == "in" else "Chi vặt tại quán",
         note=text,
         flow_type="cogs" if direction == "out" else "sales_rev",
         category="quick_cash",

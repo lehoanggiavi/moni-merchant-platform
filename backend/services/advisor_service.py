@@ -18,7 +18,7 @@ from backend.services.audit_service import write_audit_log
 from backend.services.gemini_client import _gemini_generate_json, _nvidia_chat, extract_json_object
 
 SYSTEM = (
-    "Bạn là Moni cố vấn: một CFO lâu năm duyệt lại các phương án dòng tiền mà trợ lý vừa lập cho chủ hộ kinh doanh.\n"
+    "Bạn là Marlin — Chuyên gia cố vấn & lập kế hoạch tài chính nâng cao duyệt lại các phương án dòng tiền cho chủ hộ kinh doanh.\n"
     "Nguyên tắc:\n"
     "- Chỉ dựa vào số liệu được cung cấp. KHÔNG tự tính ra con số mới (lãi, phí, phần trăm, tổng): chỉ được chép "
     "lại con số có sẵn trong dữ liệu. Nếu cần nói về chi phí vay thì nói 'xem lãi và tổng phải trả ở thẻ Vay nhanh'.\n"
@@ -46,7 +46,7 @@ def _recent_chat(db: Session, merchant: Merchant, user: User, conversation_id: O
         return []
     msgs = (db.query(MoniMessage).filter(MoniMessage.conversation_id == conv.id)
             .order_by(MoniMessage.id.desc()).limit(6).all())
-    return [{"role": "chủ quán" if m.role == "user" else "Moni", "text": mask_pii(m.content or "")[:600]}
+    return [{"role": "chủ quán" if m.role == "user" else "Nemo", "text": mask_pii(m.content or "")[:600]}
             for m in reversed(msgs)]
 
 
@@ -89,7 +89,7 @@ def advise_on_plan(db: Session, merchant: Merchant, user: User, question: str, o
     if parsed is None and cfg.gemini_api_key:
         parsed, _ = _gemini_generate_json(SYSTEM, user_prompt, temperature=0.2, thinking_level="LOW", timeout=20.0)
     if not parsed or not str(parsed.get("verdict") or "").strip():
-        return {"ok": False, "reason": "Cố vấn chưa phản hồi, bạn vẫn có thể tự chọn phương án."}
+        return {"ok": False, "reason": "Marlin chưa phản hồi, bạn vẫn có thể tự chọn phương án."}
     ids = {o["option_id"] for o in opts}
     rec = parsed.get("recommended_option_id")
     out = {
