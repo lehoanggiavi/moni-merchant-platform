@@ -13,7 +13,7 @@ from backend.schemas.common import ModuleStatusItem
 from backend.services.audit_service import write_audit_log
 from backend.services.bootstrap_service import DEMO_MERCHANT_IDS, reset_demo_data
 
-from . import admin, auth, b2b_shield, cfo, consumer, copilot, ml_audit, moni, staff, tax_2026
+from . import admin, auth, b2b_shield, cfo, recurring, consumer, copilot, ml_audit, moni, staff, tax_2026
 
 api_v1_router = APIRouter(prefix="/api/v1")
 
@@ -22,6 +22,7 @@ class ResetDemoRequest(BaseModel):
     merchant_id: Optional[str] = None
 api_v1_router.include_router(auth.router)
 api_v1_router.include_router(cfo.router)
+api_v1_router.include_router(recurring.router)  # chi cố định hằng tháng
 api_v1_router.include_router(consumer.router)
 api_v1_router.include_router(staff.router)
 api_v1_router.include_router(b2b_shield.router)

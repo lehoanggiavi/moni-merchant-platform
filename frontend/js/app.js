@@ -265,6 +265,7 @@ function logout() {
   appState.mlAudit = null;
   appState.taxSummary = null;
   appState.taxCashflow = null;
+  appState.recurring = null;
   appState.staffShift = null;
   appState.vendorCheckResult = null;
   appState.vendorCheckDraft = null;
@@ -361,7 +362,7 @@ async function refreshOwnerData(silent = false) {
   if (!uid || appState.user.role !== "owner") return;
   const now = Date.now();
   if (silent && now - appState.lastSyncMs < 500) return;
-  await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary()]);
+  await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary(), loadRecurring()]);
   if (!appState.user || appState.user.id !== uid || appState.user.role !== "owner") return;
   appState.lastUpdatedAt = new Date();
   appState.lastSyncMs = Date.now();
@@ -1719,6 +1720,124 @@ function renderRevenueByChannelCard() {
     </div>`;
 }
 
+// Vay nhanh (mô phỏng): con số chính là "trả bao nhiêu mỗi tháng"; lãi suất và tổng phải trả vẫn công khai
+// ở dòng chữ nhỏ ngay dưới (không giấu). Trả góp đều theo dư nợ giảm dần.
+function loanMonthly(amount, aprPct, months) {
+  const r = aprPct / 100 / 12;
+  return r > 0 ? (amount * r) / (1 - Math.pow(1 + r, -months)) : amount / months;
+}
+
+function setLoanPick(key, val) {
+  appState[key] = val;
+  renderOwnerPhone();
+}
+
+function renderQuickLoanCard(cfo) {
+  const vn = cfo?.vay_nhanh;
+  if (!vn || !vn.unlocked_limit) return "";
+  const limit = Number(vn.unlocked_limit);
+  const choices = [10e6, 20e6, 30e6].filter((v) => v < limit).concat([limit]);
+  const amount = Math.min(appState.loanAmount || Math.min(20e6, limit), limit);
+  const months = appState.loanMonths || 12;
+  const monthly = loanMonthly(amount, Number(vn.apr_pct), months);
+  const total = monthly * months;
+  const deficit = Math.max(0, -Number(cfo.forecast?.min_projected_wallet || 0));
+  const pill = (active, label, onclick) =>
+    `<button class="qchip${active ? " active" : ""}" type="button" onclick="${onclick}">${label}</button>`;
+  return `
+    <div class="card loan-card">
+      <div class="row-between" style="margin-bottom:4px">
+        <h3 class="card-h">⚡ Vay nhanh</h3>
+        <span class="badge badge-pink">Hạn mức ${fmtShort(limit)}</span>
+      </div>
+      ${deficit ? `<div class="muted-sm" style="margin:0 0 6px">Dự báo thiếu ${fmtShort(deficit)} trong 14 ngày tới.</div>` : ""}
+      <div class="loan-main">
+        <div class="muted-sm" style="margin:0">Vay <b>${fmtShort(amount)}</b>, trả mỗi tháng khoảng</div>
+        <div class="loan-monthly">${fmtVnd(Math.round(monthly / 1000) * 1000)}</div>
+        <div class="muted-sm" style="margin:0">trong ${months} tháng</div>
+      </div>
+      <div class="quick-chips" style="margin:8px 0 4px" aria-label="Số tiền vay">
+        ${choices.map((v) => pill(v === amount, v === limit ? `Tối đa ${fmtShort(v)}` : fmtShort(v), `setLoanPick('loanAmount', ${v})`)).join("")}
+      </div>
+      <div class="quick-chips" style="margin:0 0 8px" aria-label="Kỳ hạn">
+        ${[6, 12].map((m) => pill(m === months, `${m} tháng`, `setLoanPick('loanMonths', ${m})`)).join("")}
+      </div>
+      <button class="btn-outline-sm" type="button" style="width:100%;justify-content:center"
+        onclick="appState.ownerTab='copilot';appState.moniSubTab='planner';askCopilotPlanner(${esc(JSON.stringify(`Có nên vay nhanh ${fmtShort(amount)} trong ${months} tháng để bù dòng tiền không? So với giãn hóa đơn hoặc rút Túi Thần Tài.`))})">So với các cách khác trước khi vay</button>
+      <div class="loan-fine">Lãi suất ${String(vn.apr_pct).replace(".", ",")}%/năm · tổng phải trả khoảng ${fmtVnd(Math.round(total / 1000) * 1000)} · số liệu mô phỏng, khoản vay thật giải ngân qua đối tác được cấp phép.</div>
+    </div>`;
+}
+
+// ---- Chi cố định hằng tháng: khai một lần, mỗi kỳ tự thành khoản phải trả (vào dự báo 14 ngày) ----
+async function loadRecurring() {
+  const { ok, data } = await apiRequest("/api/v1/cfo/recurring");
+  if (ok) appState.recurring = data;
+}
+
+async function addRecurring(evt) {
+  evt.preventDefault();
+  const v = (id) => document.getElementById(id).value;
+  const payload = {
+    name: v("recName").trim(),
+    expense_group: v("recGroup"),
+    amount: Number(String(v("recAmt")).replace(/[^0-9]/g, "")) || 0,
+    day_of_month: Number(v("recDay")) || 1,
+  };
+  if (!payload.name || payload.amount <= 0) return showToast("Nhập tên khoản chi và số tiền.");
+  const { ok, data } = await apiRequest("/api/v1/cfo/recurring", { method: "POST", body: JSON.stringify(payload) });
+  if (!ok) return showToast(typeof data?.detail === "string" ? data.detail : "Chưa lưu được khoản chi cố định.");
+  appState.recurring = data;
+  appState.recurringFormOpen = false;
+  showToast(`Đã lưu: ${payload.name}, ngày ${payload.day_of_month} hằng tháng. Kỳ sắp tới đã vào dự báo dòng tiền.`);
+  await refreshOwnerData(false);
+}
+
+async function removeRecurring(id) {
+  const { ok, data } = await apiRequest(`/api/v1/cfo/recurring/${id}`, { method: "DELETE" });
+  if (!ok) return showToast("Chưa xoá được.");
+  appState.recurring = data;
+  renderOwnerPhone();
+}
+
+function renderRecurringCard(cfo) {
+  const r = appState.recurring || { items: [], monthly_total: 0 };
+  const groups = cfo?.profile?.payable_groups || [];
+  const gLabel = (code) => groups.find((g) => g.code === code)?.label || code;
+  const d = (iso) => iso.split("-").reverse().slice(0, 2).join("/");
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:4px">
+        <h3 class="card-h">🗓️ Chi cố định hằng tháng</h3>
+        ${r.items.length ? `<strong>${fmtVnd(r.monthly_total)}/tháng</strong>` : ""}
+      </div>
+      <div class="muted-sm" style="margin:0 0 6px">Lương, điện nước, thuê mặt bằng… khai một lần. Mỗi tháng Moni tự đưa vào khoản sắp phải trả và dự báo dòng tiền.</div>
+      ${r.items.map((it) => `
+        <div class="list-item row-between" style="gap:8px">
+          <div style="min-width:0">
+            <div style="font-weight:700;font-size:13.5px">${esc(it.name)}</div>
+            <div class="muted-sm" style="margin:0">${esc(gLabel(it.expense_group))} · ngày ${it.day_of_month} hằng tháng · kỳ tới ${d(it.next_due)}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex:none">
+            <strong>${fmtShort(it.amount)}</strong>
+            <button class="btn-outline-sm" type="button" aria-label="Ngừng khoản ${esc(it.name)}" onclick="removeRecurring(${it.id})">${MoniIcons.svg("close")}</button>
+          </div>
+        </div>`).join("") || `<div class="muted-sm">Chưa có khoản nào.</div>`}
+      <details class="more action" ${appState.recurringFormOpen || !r.items.length ? "open" : ""}>
+        <summary>Thêm khoản chi cố định</summary>
+        <form onsubmit="addRecurring(event)" style="margin-top:8px">
+          <div class="field" style="margin-bottom:6px"><label for="recName">Tên khoản</label><input id="recName" class="input" maxlength="120" placeholder="VD: Lương nhân viên, Tiền điện" /></div>
+          <div class="row-2">
+            <div class="field" style="margin-bottom:6px"><label for="recAmt">Số tiền (đ)</label><input id="recAmt" class="input" inputmode="numeric" placeholder="VD: 9200000" /></div>
+            <div class="field" style="margin-bottom:6px"><label for="recDay">Ngày trả</label><input id="recDay" class="input" type="number" min="1" max="31" value="5" /></div>
+          </div>
+          <div class="field" style="margin-bottom:8px"><label for="recGroup">Nhóm chi</label>
+            <select id="recGroup" class="input">${groups.map((g) => `<option value="${esc(g.code)}">${esc(g.label)}</option>`).join("")}</select></div>
+          <button class="btn-sm-momo" type="submit">Lưu khoản chi cố định</button>
+        </form>
+      </details>
+    </div>`;
+}
+
 function renderCashflowGroupsCard() {
   const t = appState.taxCashflow;
   if (!t || !t.groups.length) return "";
@@ -2423,8 +2542,10 @@ function renderOwnerPhone() {
         </div>
 
         ${renderIndustrySpecialCards(cfo)}
+        ${renderQuickLoanCard(cfo)}
         ${renderRevenueByChannelCard()}
         ${renderPayablesAndDebtsSection(cfo)}
+        ${renderRecurringCard(cfo)}
 
         <div class="card">
           <div class="row-between" style="margin-bottom:4px">
@@ -2443,18 +2564,6 @@ function renderOwnerPhone() {
           "Có nên gửi tiền rảnh vào Túi Thần Tài không?",
         ], "cfo")}
 
-        <div class="card">
-          <div class="row-between">
-            <div>
-              <h3 class="card-h">⚡ MoMo Vay Nhanh</h3>
-              <div class="muted-sm" style="margin:2px 0">Điểm minh bạch ${cfo.vay_nhanh.transparency_score}/100 · QR ${cfo.vay_nhanh.momo_qr_ratio_pct}%</div>
-            </div>
-            <div style="text-align:right">
-              <strong style="font-size:16px;color:var(--momo-magenta)">${fmtVnd(cfo.vay_nhanh.unlocked_limit)}</strong>
-              <div class="muted-sm" style="margin:0">${cfo.vay_nhanh.apr_pct}%/năm</div>
-            </div>
-          </div>
-        </div>
       `;
     }
   } else if (tab === "safety") {
@@ -4569,7 +4678,7 @@ async function enterAuthenticatedShell() {
     appState.ownerTab = "cfo";
     appState.selectedPayableGroup = "all";
     appState.cfoDebtTab = "payables";
-    await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary()]);
+    await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary(), loadRecurring()]);
     appState.lastUpdatedAt = new Date();
     appState.lastSyncMs = Date.now();
     renderOwnerPhone();
