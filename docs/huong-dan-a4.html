@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Moni: Hướng dẫn dùng thử</title>
+<link rel="stylesheet" href="/static/fonts/moni-fonts.css">
+<style>
+@page { size: A4; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { width: 210mm; height: 297mm; overflow: hidden; font-family: 'Hanken Grotesk', system-ui, sans-serif; color: #1c1c24; font-size: 9.6pt; line-height: 1.42; background: #fff; }
+.top { background: linear-gradient(160deg, #c40d77 0%, #a50064 60%, #8c0055 100%); color: #fff; padding: 9mm 13mm 7mm; }
+.brand { display: inline-block; background: #fff; color: #a50064; font-weight: 800; font-size: 9pt; border-radius: 4px; padding: 1px 7px; }
+.top .meta { float: right; font-size: 8.5pt; opacity: .9; margin-top: 2px; }
+h1 { font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 21pt; line-height: 1.1; letter-spacing: -0.02em; margin: 5px 0 3px; }
+.top p { margin: 0; font-size: 10pt; opacity: .95; max-width: 170mm; }
+main { padding: 5mm 13mm 0; }
+h2 { font-family: 'Bricolage Grotesque', sans-serif; font-size: 11.5pt; margin: 0 0 2mm; color: #a50064; }
+.box { border: 1px solid #ececf1; border-radius: 6px; padding: 3mm 4mm; margin-bottom: 3.5mm; }
+.links { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm 6mm; }
+.links b { display: block; font-size: 8pt; color: #6b6b78; font-weight: 600; }
+.links a { color: #1c1c24; font-weight: 700; text-decoration: none; font-size: 10pt; }
+table { width: 100%; border-collapse: collapse; font-size: 8.8pt; }
+td, th { text-align: left; padding: 1.1mm 2mm; border-bottom: 1px solid #ececf1; vertical-align: top; }
+th { font-size: 8pt; color: #6b6b78; font-weight: 600; }
+code { font-family: ui-monospace, Menlo, monospace; font-size: 8.4pt; background: #f6f2f5; padding: 0 3px; border-radius: 3px; }
+.tip { font-size: 8.6pt; color: #55555f; margin: 1.5mm 0 0; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+ol.steps > li { counter-increment: s; position: relative; padding: 0 0 2.6mm 9mm; }
+ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 6mm; height: 6mm; border-radius: 50%; background: #a50064; color: #fff; font-weight: 800; font-size: 8.5pt; display: grid; place-items: center; }
+ol.steps strong.t { font-size: 10pt; }
+.path { color: #a50064; font-weight: 700; }
+.see { color: #55555f; }
+.two { display: grid; grid-template-columns: 1.35fr 1fr; gap: 4mm; }
+.note { background: #fdf0f6; border-radius: 6px; padding: 3mm 4mm; font-size: 8.6pt; color: #4a3343; }
+.note ul { margin: 1mm 0 0; padding-left: 4.5mm; }
+.foot { position: absolute; bottom: 6mm; left: 13mm; right: 13mm; font-size: 7.8pt; color: #8a8a96; border-top: 1px solid #ececf1; padding-top: 2mm; }
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="brand">Moni</span><span class="meta">MoMo Tech Contest 2026 · Track Trợ lý AI + Chống lừa đảo</span>
+  <h1>Sổ sạch để không nộp oan, không bị lừa.</h1>
+  <p>Năm 2026 hộ kinh doanh bỏ thuế khoán, tự kê khai với ngưỡng 1 tỷ đồng/năm. Moni bóc tách doanh thu tính thuế từ chính giao dịch trong ví, rồi dùng con số đó để vạch mặt tin nhắn giả danh cơ quan thuế.</p>
+</header>
+
+<main>
+  <section class="box">
+    <div class="links">
+      <div><b>Sản phẩm (mở bằng điện thoại hoặc máy tính)</b><a href="https://moni-merchant-d4aa9a.fly.dev">moni-merchant-d4aa9a.fly.dev</a></div>
+      <div><b>Trang Admin MoMo</b><a href="https://moni-merchant-d4aa9a.fly.dev/admin">moni-merchant-d4aa9a.fly.dev/admin</a></div>
+    </div>
+  </section>
+
+  <section class="box">
+    <h2>Tài khoản thử: bấm nút một chạm ở trang đăng nhập, không cần gõ</h2>
+    <table>
+      <tr><th>Vai</th><th>Email</th><th>Mật khẩu</th></tr>
+      <tr><td>Chủ quán cà phê Mộc (<b>nên thử trước</b>)</td><td><code>owner@moc.vn</code></td><td><code>Moni@2026</code></td></tr>
+      <tr><td>Chủ quán Tạp hóa · Spa · Bán online COD</td><td><code>taphoa@giahung.vn</code> · <code>spa@anyen.vn</code> · <code>online@linhcod.vn</code></td><td><code>Moni@2026</code></td></tr>
+      <tr><td>Nhân viên thu ngân quán Mộc</td><td><code>staff@moc.vn</code></td><td><code>Moni@2026</code></td></tr>
+      <tr><td>Khách dùng ví</td><td><code>user@momo.vn</code></td><td><code>Moni@2026</code></td></tr>
+      <tr><td>Admin MoMo</td><td><code>admin@momo.vn</code></td><td><code>Admin@2026</code></td></tr>
+    </table>
+    <p class="tip">Dữ liệu bị thay đổi? Bấm <b>↺ Reset mẫu</b> ở trang đăng nhập để đưa 4 quán mẫu về ban đầu. Muốn quán trống: tab <b>Đăng ký</b>, chọn 1 trong 4 mô hình.</p>
+  </section>
+
+  <section class="box">
+    <h2>Thử trong 5 phút (đăng nhập quán Mộc)</h2>
+    <ol class="steps">
+      <li><strong class="t">Sổ Thuế 2026.</strong> <span class="path">Tab Thuế 2026</span>. <span class="see">Xem doanh thu đã bóc tách và % ngưỡng 1 tỷ. Bấm vào một con số để xem các giao dịch gốc. Mở "Tháng trước khi dùng Moni" để tự khai doanh thu sổ giấy, xem dự báo cả năm đổi theo. Cuối trang: xuất CSV, lưu nháp tờ khai 01/CNKD.</span></li>
+      <li><strong class="t">Chống lừa đảo.</strong> <span class="path">Tab An toàn → "Mẫu giả Thuế + .apk" → Kiểm tra</span>. <span class="see">Moni cảnh báo và trả lời bằng chính doanh thu của quán. Thử "Mẫu eTax thật": không báo nhầm. Mục B2B/POS có các kịch bản nhà cung cấp đổi số tài khoản, hóa đơn trùng: lệnh chi bị giữ lại (Digital Pause) để xác minh.</span></li>
+      <li><strong class="t">Dòng tiền.</strong> <span class="path">Tab Dòng tiền</span>. <span class="see">Dự báo 14 ngày, tiền rảnh gửi Túi Thần Tài, thẻ Vay nhanh "vay X trả Y mỗi tháng". Thêm một khoản chi cố định (vd. lương 9 triệu ngày 5) và xem dự báo giảm theo.</span></li>
+      <li><strong class="t">Trợ lý Moni.</strong> <span class="path">Nút Moni ở giữa thanh dưới</span>. <span class="see">"Hỏi đáp": bấm câu hỏi mẫu, câu trả lời dùng số thật của quán. "Lập phương án": Moni đề xuất cách xử lý, code mô phỏng lại, Moni cố vấn chỉ ra rủi ro. Mọi việc chuyển tiền chỉ là nháp, phải bấm Xác nhận.</span></li>
+      <li><strong class="t">Giao quầy.</strong> <span class="path">Nút "Giao quầy" ở đầu trang → "Thử với file mẫu"</span>. <span class="see">Doanh thu từ file máy POS được đồng bộ theo kênh (tiền mặt, QR, thẻ) và chảy vào Sổ Thuế; nhập lại không bị tính trùng.</span></li>
+    </ol>
+  </section>
+
+  <div class="two">
+    <section class="note">
+      <b>Nguyên tắc: AI hiểu, luật quyết, người bấm.</b>
+      <ul>
+        <li>LLM (NVIDIA Nemotron, dự phòng Gemini) chỉ đề xuất; code kiểm lại mọi con số.</li>
+        <li>AI chỉ được nâng mức cảnh báo, không tự chặn hay chuyển tiền.</li>
+        <li>Mỗi khoản doanh thu chỉ tính một lần; không giúp giấu doanh thu.</li>
+        <li>Tên khách, số tài khoản, số điện thoại được che trước khi gửi LLM.</li>
+      </ul>
+    </section>
+    <section class="note">
+      <b>Lưu ý</b>
+      <ul>
+        <li>Bản demo, không phải ứng dụng MoMo chính thức. Ví, số dư, khoản vay đều giả lập.</li>
+        <li>Số thuế là ước tính, không phải tờ khai; Moni không nộp thay.</li>
+        <li>Trợ lý AI có thể mất 5–15 giây cho mỗi câu trả lời.</li>
+      </ul>
+    </section>
+  </div>
+</main>
+
+<div class="foot">Mã nguồn, cách chạy, thư viện, công cụ AI và nguồn dữ liệu: xem README.md trong file mã nguồn.</div>
+</body>
+</html>
