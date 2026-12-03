@@ -15,7 +15,7 @@ Track: **Trợ lý AI** và **Chống lừa đảo**.
 
 ## 1. Tài khoản thử
 
-Trang đăng nhập có sẵn nút đăng nhập một chạm, không cần gõ mật khẩu. Nút **↺ Reset mẫu** đưa số dư và hóa đơn của 4 quán mẫu về trạng thái ban đầu.
+Trang đăng nhập có mục **Thử nhanh quán mẫu**: chạm một thẻ quán là vào, không cần gõ mật khẩu. Nút **↻ Reset** đưa số dư và hóa đơn của 4 quán mẫu về trạng thái ban đầu.
 
 | Vai | Email | Mật khẩu |
 |---|---|---|
@@ -53,9 +53,9 @@ Có thể tự tạo quán mới ở tab **Đăng ký**: chọn 1 trong 4 mô h�
 **Giao quầy (vai nhân viên)**
 - Đồng bộ doanh thu từ file xuất của máy POS (định dạng kiểu KiotViet/Sapo), tự nhận kênh tiền mặt, QR, thẻ, chuyển khoản; nhập lại cùng file không bị tính trùng. Nhân viên không xem được số dư ví của chủ.
 
-**Moni, trợ lý AI (tab Moni)**
-- **Hỏi đáp:** trả lời bằng số liệu lấy qua công cụ (tool calling) từ các sổ của quán, có ghi nguồn.
-- **Lập phương án:** đề xuất phương án xử lý thiếu tiền; code mô phỏng lại từng phương án trước khi hiển thị; **Moni cố vấn** (mô hình lớn hơn) đọc lại các phương án và chỉ ra rủi ro, không tự tạo con số mới.
+**Hai trợ lý AI: Nemo và Marlin (nút giữa thanh dưới)**
+- **Nemo · Hỏi đáp:** trả lời bằng số liệu lấy qua công cụ (tool calling) từ các sổ của quán, có ghi nguồn.
+- **Marlin · Lập kế hoạch:** đề xuất phương án xử lý thiếu tiền; code mô phỏng lại từng phương án trước khi hiển thị; Marlin đọc lại các phương án và chỉ ra rủi ro, không tự tạo con số mới.
 - Mọi việc làm thay đổi tiền đều chỉ là **bản nháp**, chủ quán phải bấm Xác nhận.
 
 **Admin MoMo:** chỉnh tham số thuế, xem cảnh báo toàn mạng, duyệt Nhãn Đỏ.
@@ -120,8 +120,8 @@ Giao diện không dùng framework JavaScript hay thư viện CDN nào.
 
 | Việc | Mô hình | Ghi chú |
 |---|---|---|
-| Hỏi đáp Moni, Moni cố vấn | NVIDIA Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`) qua NVIDIA NIM | Gọi API, không tự huấn luyện |
-| Lập phương án (trả JSON) | NVIDIA Nemotron 3.5 Lightning (`nvidia/nemotron-3.5-lightning-30b-a3b`) | Nhanh hơn cho đầu ra có cấu trúc |
+| Nemo (hỏi đáp nhanh) | NVIDIA Nemotron 3.5 Lightning (`nvidia/nemotron-3.5-lightning-30b-a3b`) qua NVIDIA NIM | Gọi API, không tự huấn luyện |
+| Marlin (lập phương án, duyệt rủi ro) | NVIDIA Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`) | Mô hình lớn cho việc cần suy luận kỹ |
 | Tìm đoạn kiến thức (RAG) | `nvidia/nemotron-3.5-embed-1b` hoặc `gemini-embedding-001` | |
 | Dự phòng khi NVIDIA lỗi | Google Gemini (`gemini-3.5-flash`) | |
 | Chấm rủi ro | XGBoost, scikit-learn | Huấn luyện trên **dữ liệu tự sinh** (mục 8) |
