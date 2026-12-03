@@ -1,7 +1,7 @@
 """Bootstrap development seed & dev-only safe reset across 4 demo merchants + Consumer + Admin."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Dict, List, Optional, Sequence
 
 from fastapi import HTTPException, status
@@ -25,8 +25,68 @@ from backend.models.entities import (
     TttTransfer,
     User,
 )
+from backend.models.tax import TaxOpeningRevenue
 
 DEMO_MERCHANT_IDS = ("cafe_moc", "taphoa_giahung", "spa_anyen", "shop_linhcod")
+
+
+def _seed_year_history(db: Session, today: date, sales_profiles: dict, targets: Sequence[str]) -> None:
+    """Backfill demo days only; imported history is already reflected in the wallet snapshot."""
+    start = date(today.year, 1, 1)
+    season = (1.04, 0.82, 0.94, 0.97, 1.00, 1.03, 1.02, 1.00, 1.03, 1.07, 1.10, 1.16)
+    cost_profiles = {
+        "an_uong": (0.40, "nguyen_lieu", "Nguyên liệu"),
+        "ban_le": (0.68, "moi_si", "Nhập hàng bán lẻ"),
+        "dich_vu": (0.30, "vat_tu", "Vật tư dịch vụ"),
+        "online_cod": (0.60, "nhap_hang", "Nhập hàng online"),
+    }
+    for mid in targets:
+        if mid not in DEMO_MERCHANT_IDS:
+            continue
+        merchant = db.get(Merchant, mid)
+        if merchant is None:
+            continue
+        # A day already present remains intact, including the POS/refund demonstration cases.
+        covered = {d for (d,) in db.query(LedgerEntry.entry_date).filter(
+            LedgerEntry.merchant_id == mid, LedgerEntry.direction == "in",
+            LedgerEntry.flow_type == "sales_rev", LedgerEntry.entry_date >= start.isoformat(),
+            LedgerEntry.entry_date <= today.isoformat(),
+        ).distinct()}
+        declared = {m for (m,) in db.query(TaxOpeningRevenue.month).filter(
+            TaxOpeningRevenue.merchant_id == mid, TaxOpeningRevenue.year == today.year,
+            TaxOpeningRevenue.amount > 0,
+        )}
+        cogs_share, cogs_category, cogs_label = cost_profiles[merchant.industry]
+        qr_ratio = min(1.0, max(0.0, float(merchant.momo_qr_ratio)))
+        day = start
+        while day <= today:
+            iso = day.isoformat()
+            if iso not in covered and day.month not in declared:
+                jitter = 0.90 + ((day.toordinal() * 17 + len(mid)) % 21) / 100
+                weekend = 1.18 if day.weekday() >= 5 else 0.96
+                total = float(round(sales_profiles[mid][0] * season[day.month - 1] * jitter * weekend, -3))
+                qr = float(round(total * qr_ratio, -3))
+                for channel, revenue in (("momo_qr", qr), ("cash", total - qr)):
+                    if revenue <= 0:
+                        continue
+                    common = dict(merchant_id=mid, entry_date=iso, entry_time="12:00",
+                                  device_id="DEMO_HISTORY", shift_name="Tổng hợp ngày")
+                    db.add(LedgerEntry(**common, direction="in", amount=revenue, channel=channel,
+                                       counterparty="Khách hàng tổng hợp (mô phỏng)", flow_type="sales_rev",
+                                       category="pos_sale", note="DEMO-YTD | Doanh thu tổng hợp ngày, dữ liệu mô phỏng"))
+                    cogs = float(round(revenue * cogs_share, -3))
+                    # Operating costs include owner pay; a small surplus stays in the business.
+                    opex = revenue - cogs - float(round(revenue * 0.03, -3))
+                    payment = "cash" if channel == "cash" else "bank_transfer"
+                    for amount, flow, category, label in (
+                        (cogs, "cogs", cogs_category, cogs_label),
+                        (opex, "opex", "van_hanh", "Lương, mặt bằng và vận hành"),
+                    ):
+                        db.add(LedgerEntry(**common, direction="out", amount=amount, channel=payment,
+                                           counterparty=f"{label} (mô phỏng)", flow_type=flow,
+                                           category=category, tax_doc_status="ready",
+                                           note="DEMO-YTD | Chi phí tổng hợp ngày, dữ liệu mô phỏng"))
+            day += timedelta(days=1)
 
 
 def _upsert_merchant(db: Session, m_data: dict, reset_existing: bool = False) -> Merchant:
@@ -639,6 +699,9 @@ def ensure_dev_seed(db: Session, reset_targets: Sequence[str] | None = None) -> 
                     created_by_user_id=staff_spa_id,
                 )
             )
+
+    db.flush()
+    _seed_year_history(db, today, sales_profiles, tuple(reset_set) if reset_targets is not None else DEMO_MERCHANT_IDS)
 
     if db.query(RedLabelCandidate).filter(RedLabelCandidate.account_number == "999888777666").first() is None:
         db.add(

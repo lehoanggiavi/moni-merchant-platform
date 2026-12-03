@@ -91,6 +91,10 @@ class UiSessionSafetyTestCase(unittest.TestCase):
         self.assertIn("marlin-mascot.png", app_js)
         self.assertIn("Nemo", app_js)
         self.assertIn("Marlin", app_js)
+        self.assertIn('onclick="refreshOwnerDemo()"', app_js)
+        for removed in ("openHandoverConfirmSheet", "switchOwnerToStaffMode", "resetDemoDataAction", "RAG sổ quỹ"):
+            self.assertNotIn(removed, app_js)
+        self.assertNotIn("loginResetBtn", (FRONTEND_DIR / "index.html").read_text(encoding="utf-8"))
 
         r_root = self.client.get("/")
         self.assertEqual(r_root.status_code, 200)
@@ -205,28 +209,16 @@ async function fakeFetch(url, options = {}) {
   let payload = {};
   if (url === '/api/v1/auth/login') {
     const email = body.email || 'owner@moc.vn';
+    const isStaff = email === 'staff@moc.vn';
     payload = {
-      access_token: email.includes('giahung') ? 'jwt-giahung-owner' : 'jwt-moc-owner',
+      access_token: isStaff ? 'jwt-moc-staff' : email.includes('giahung') ? 'jwt-giahung-owner' : 'jwt-moc-owner',
       user: {
         id: 1,
         full_name: 'Thảo',
-        role: 'owner',
+        role: isStaff ? 'staff' : 'owner',
         email,
         merchant_id: 1,
         merchant_name: email.includes('giahung') ? 'Tạp hóa Gia Hưng' : 'Mộc Café',
-        industry: 'an_uong',
-      },
-    };
-  } else if (url === '/api/v1/auth/switch-staff-mode') {
-    payload = {
-      access_token: 'jwt-moc-staff',
-      user: {
-        id: 99,
-        full_name: 'Thu ngân ca',
-        role: 'staff',
-        email: 'staff@moc.vn',
-        merchant_id: 1,
-        merchant_name: 'Mộc Café',
         industry: 'an_uong',
       },
     };
@@ -323,7 +315,10 @@ vm.runInContext(appSrc, ctx);
     assert.strictEqual(localStorage.getItem('moni_user_jwt'), 'jwt-moc-owner');
     assert.strictEqual(document.getElementById('loginPassword').value, '');
 
-    await switchOwnerToStaffMode();
+    // Staff sign in with their own account after the owner signs out.
+    logout();
+    assert.strictEqual(appState.cfo, null);
+    await performLogin('staff@moc.vn', 'Moni@2026');
     assert.strictEqual(appState.user.role, 'staff');
     assert.strictEqual(localStorage.getItem('moni_user_jwt'), 'jwt-moc-staff');
     assert.strictEqual(appState.cfo, null);

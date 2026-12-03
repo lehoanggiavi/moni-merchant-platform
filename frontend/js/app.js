@@ -10,6 +10,7 @@ const appState = {
   mlAudit: null,
   taxSummary: null,
   taxCashflow: null,
+  revenueMonth: "",
   recurring: null,
   staffShift: null,
   posImportResult: null,
@@ -51,8 +52,7 @@ const appState = {
   homeShowAllTx: false,
   showQuickCashBox: false,
   hideBalance: false,
-  demoResetEnabled: true,
-  demoMerchantIds: ["cafe_moc", "taphoa_giahung", "spa_anyen", "shop_linhcod"],
+  demoResetting: false,
   confirmSheet: null,
   _confirmReturnFocusEl: null,
   copilotStatus: null,
@@ -129,6 +129,7 @@ function resetAllSessionState() {
   appState.mlAudit = null;
   appState.taxSummary = null;
   appState.taxCashflow = null;
+  appState.revenueMonth = "";
   appState.recurring = null;
   appState.staffShift = null;
   appState.posImportResult = null;
@@ -511,6 +512,33 @@ function markCashflowRagStale() {
   }
 }
 
+async function refreshOwnerDemo() {
+  if (appState.user?.role !== "owner" || appState.demoResetting) return;
+  const epoch = appState.sessionEpoch;
+  const merchantId = appState.user.merchant_id;
+  appState.demoResetting = true;
+  try {
+    const env = await apiRequest("/api/v1/system/env");
+    if (epoch !== appState.sessionEpoch) return;
+    if (!env.ok) return showToast("Chưa kiểm tra được chế độ demo. Vui lòng thử lại.");
+    if (!env.data?.demo_reset_enabled || !env.data.demo_merchant_ids?.includes(merchantId)) {
+      return await refreshOwnerData(false);
+    }
+    if (!window.confirm("Đặt lại dữ liệu mẫu của quán đang mở? Các thao tác demo, giao dịch và hội thoại AI của quán này sẽ được xóa để trở về dữ liệu mẫu ban đầu.")) return;
+    const { ok, data } = await apiRequest("/api/v1/system/reset-demo", {
+      method: "POST",
+      body: JSON.stringify({ merchant_id: merchantId }),
+    });
+    if (epoch !== appState.sessionEpoch) return;
+    if (!ok) return showToast(data?.detail || "Không thể đặt lại dữ liệu mẫu. Vui lòng thử lại.");
+    window.location.reload();
+  } catch {
+    if (epoch === appState.sessionEpoch) showToast("Mất kết nối khi làm mới. Vui lòng thử lại.");
+  } finally {
+    appState.demoResetting = false;
+  }
+}
+
 async function refreshOwnerData(silent = false) {
   const epoch = appState.sessionEpoch;
   const uid = appState.user?.id;
@@ -529,21 +557,6 @@ async function refreshOwnerData(silent = false) {
   if (!appState.confirmSheet && !isEditingInPhone) {
     renderOwnerPhone();
   }
-}
-
-// Nút "↻ Làm mới": tải lại số liệu, có trạng thái đang tải và thông báo khi xong.
-async function manualRefreshOwner() {
-  if (appState.manualRefreshing) return;
-  appState.manualRefreshing = true;
-  renderOwnerPhone();
-  const before = appState.lastSyncMs;
-  try {
-    await refreshOwnerData(false);
-  } finally {
-    appState.manualRefreshing = false;
-    renderOwnerPhone();
-  }
-  showToast(appState.lastSyncMs !== before ? "Đã cập nhật số liệu mới nhất." : "Chưa tải được số liệu mới, thử lại sau nhé.");
 }
 
 async function switchOwnerTab(tab) {
@@ -567,28 +580,6 @@ function openOwnerAccountSheet() {
   if (!appState.user || appState.user.role !== "owner") return;
   appState.confirmSheet = { type: "owner_menu" };
   renderConfirmSheet();
-}
-
-function openHandoverConfirmSheet() {
-  if (!appState.user || appState.user.role !== "owner") return;
-  appState.confirmSheet = { type: "handover_staff" };
-  renderConfirmSheet();
-}
-
-async function switchOwnerToStaffMode() {
-  const { ok, data } = await apiRequest("/api/v1/auth/switch-staff-mode", { method: "POST" });
-  if (!ok) return showToast(data?.detail || "Ngành này chưa bật Chế độ Nhân viên.");
-  resetAllSessionState();
-  setToken(data.access_token, "handover");
-  appState.activeSessionToken = data.access_token;
-  appState.user = data.user;
-  appState.staffTab = "collect";
-  clearAuthFormSecrets();
-  syncHashForRole();
-  await loadStaffShift();
-  if (appState.user?.role !== "staff") return;
-  showToast("Đã chuyển sang Quầy nhân viên. Dữ liệu chủ và mật khẩu đã được xóa.");
-  renderStaffPhone();
 }
 
 function emptySlotCard(title, subtitle) {
@@ -1877,15 +1868,15 @@ async function exportTaxCsv() {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
-// Dòng tiền: doanh thu tháng này theo kênh (lấy từ bảng phân loại của Sổ Thuế). Chỉ hiển thị:
+// Dòng tiền: doanh thu tháng được chọn theo kênh (lấy từ bảng phân loại của Sổ Thuế). Chỉ hiển thị:
 // tiền mặt nằm ở két, không cộng vào số dư ví hay dự báo 14 ngày.
 function renderRevenueByChannelCard() {
   const t = appState.taxCashflow;
   const today = appState.taxSummary?.today;
   if (!t || !today) return "";
-  const ym = today.slice(0, 7);
+  const months = Array.from({ length: Number(today.slice(5, 7)) }, (_, i) => `${today.slice(0, 4)}-${String(i + 1).padStart(2, "0")}`);
+  const ym = months.includes(appState.revenueMonth) ? appState.revenueMonth : today.slice(0, 7);
   const rows = t.rows.filter((r) => r.date.startsWith(ym) && (r.group === "Doanh thu" || r.group === "Giảm trừ doanh thu"));
-  if (!rows.length) return "";
   const by = {};
   rows.forEach((r) => (by[r.channel] = (by[r.channel] || 0) + r.amount));
   const items = Object.entries(by).sort((a, b) => b[1] - a[1]);
@@ -1894,14 +1885,15 @@ function renderRevenueByChannelCard() {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">📈 Doanh thu T${Number(ym.slice(5))}</h3>
-        <strong>${fmtVnd(total)}</strong>
+        <h3 class="card-h" style="flex:1">📈 <select id="revenueMonth" class="input" aria-label="Chọn tháng doanh thu năm ${today.slice(0, 4)}" style="width:100%;max-width:165px;min-width:0;min-height:36px;padding:5px 8px;font-size:13px" onchange="appState.revenueMonth=this.value;this.closest('.card').outerHTML=renderRevenueByChannelCard()">${months.map((m) => `<option value="${m}"${m === ym ? " selected" : ""}>Doanh thu T${Number(m.slice(5))}</option>`).join("")}</select></h3>
+        <strong style="white-space:nowrap">${fmtVnd(total)}</strong>
       </div>
       ${items.map(([ch, v]) => `
         <div style="margin:6px 0">
           <div class="row-between" style="font-size:12.5px"><span>${esc(ch)}</span><strong>${fmtVnd(v)}</strong></div>
           <div style="height:6px;background:#eef0f4;border-radius:999px;overflow:hidden;margin-top:3px"><div style="height:100%;width:${Math.round((Math.abs(v) / max) * 100)}%;background:${ch === "Tiền mặt" ? "var(--amber)" : "var(--momo-magenta)"}"></div></div>
         </div>`).join("")}
+      ${rows.length ? "" : `<div class="muted-sm">Chưa có doanh thu trong tháng này.</div>`}
       <div class="muted-sm" style="margin-top:6px">Tiền mặt ở két, không tính vào số dư ví. <a href="#" onclick="switchOwnerTab('tax');return false">Sổ Thuế →</a></div>
     </div>`;
 }
@@ -2922,7 +2914,6 @@ function renderOwnerPhone() {
   const tab = appState.ownerTab || "home";
   const shopName = cfo?.merchant?.name || user.merchant_name || "Cửa hàng Đối Tác";
   const profileLabel = cfo?.profile?.short_label || "Hộ Kinh Doanh";
-  const feats = cfo?.profile?.features || {};
   const safetyCount = getSafetyActionCount(cfo);
 
   let bodyHtml = "";
@@ -3020,13 +3011,6 @@ function renderOwnerPhone() {
           ${renderForecastSvg(cfo.forecast.days)}
         </div>
 
-        <div class="card">
-          <details class="more" ${appState.cfoRagResult || appState.cfoRagLoading ? "open" : ""}>
-            <summary>Phân tích dòng tiền chuyên sâu</summary>
-            <div style="margin-top:8px">${renderCashflowRagSection(cfo)}</div>
-          </details>
-        </div>
-
         ${renderAskMoniShortcut("Hỏi Nemo về dòng tiền", [
           "Tuần sau có ngày nào thiếu tiền không?",
           "Nên trả hóa đơn nào trước?",
@@ -3049,7 +3033,7 @@ function renderOwnerPhone() {
       ${safetyCount > 0 ? `<span class="head-notif-badge">${safetyCount}</span>` : ""}
     </button>`;
   const menuBtn = `
-    <button class="circle-icon-btn" type="button" onclick="openOwnerAccountSheet()" aria-label="Quản lý cửa hàng, giao quầy và đăng xuất" title="Quản lý cửa hàng">
+    <button class="circle-icon-btn" type="button" onclick="openOwnerAccountSheet()" aria-label="Quản lý cửa hàng và đăng xuất" title="Quản lý cửa hàng">
       ${MoniIcons.svg("menu")}
     </button>`;
 
@@ -3072,15 +3056,12 @@ function renderOwnerPhone() {
         </div>
         <div class="home-sync-strip">
           <span>Cập nhật lúc ${esc(formatLastUpdated(appState.lastUpdatedAt))}</span>
-          <button class="link-btn-sm" style="font-size:11.5px;padding:0" type="button" onclick="manualRefreshOwner()" ${appState.manualRefreshing ? "disabled aria-busy=\"true\"" : ""}>${appState.manualRefreshing ? "Đang làm mới…" : "↻ Làm mới"}</button>
+          <button class="link-btn-sm" style="font-size:11.5px;padding:0" type="button" onclick="refreshOwnerDemo()" title="Đặt lại dữ liệu quán mẫu để demo">↻ Làm mới</button>
         </div>
       </header>
       <div class="home-body">${bodyHtml}</div>
     `;
   } else {
-    const staffSwitchBtn = feats.staff_pos_enabled
-      ? `<button class="head-logout" type="button" onclick="openHandoverConfirmSheet()" title="Giao máy sang Chế độ Nhân viên">Giao quầy</button>`
-      : "";
     vpEl.innerHTML = `
       <div class="momo-curved-head">
         <div class="row-between">
@@ -3092,13 +3073,12 @@ function renderOwnerPhone() {
             </div>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex:none">
-            ${staffSwitchBtn}
             <button class="head-logout" type="button" onclick="openOwnerAccountSheet()" aria-label="Quản lý cửa hàng và đăng xuất">${MoniIcons.svg("menu")}</button>
           </div>
         </div>
         <div class="sync-bar">
           <span>Cập nhật lúc ${esc(formatLastUpdated(appState.lastUpdatedAt))}</span>
-          <button class="link-btn-sm" style="font-size:11.5px;padding:0" type="button" onclick="manualRefreshOwner()" ${appState.manualRefreshing ? "disabled aria-busy=\"true\"" : ""}>${appState.manualRefreshing ? "Đang làm mới…" : "↻ Làm mới"}</button>
+          <button class="link-btn-sm" style="font-size:11.5px;padding:0" type="button" onclick="refreshOwnerDemo()" title="Đặt lại dữ liệu quán mẫu để demo">↻ Làm mới</button>
         </div>
       </div>
       <div class="phone-body">${bodyHtml}</div>
@@ -3589,9 +3569,7 @@ function renderConfirmSheet() {
       </div>
     `;
   } else if (st.type === "owner_menu") {
-    const feats = appState.cfo?.profile?.features || {};
     const shopName = appState.cfo?.merchant?.name || appState.user?.merchant_name || "Cửa hàng";
-    const isDemoShop = appState.demoMerchantIds.includes(appState.user?.merchant_id || appState.cfo?.merchant?.id || "");
     bodyHtml = `
       <div class="row-between">
         <h3 class="card-h" style="font-size:15.5px">Quản lý cửa hàng</h3>
@@ -3602,23 +3580,7 @@ function renderConfirmSheet() {
         <div class="sheet-kv"><span>Tài khoản chủ hộ</span><strong>${esc(appState.user?.full_name || "")}</strong></div>
       </div>
       <div class="stack" style="gap:8px;margin-top:10px">
-        ${feats.staff_pos_enabled ? `<button class="btn-momo btn-full" type="button" onclick="closeConfirmSheet();openHandoverConfirmSheet()">Giao máy sang Quầy nhân viên</button>` : ""}
-        ${appState.demoResetEnabled && isDemoShop ? `<button class="btn-outline-sm btn-full" type="button" onclick="closeConfirmSheet();resetDemoDataAction('${esc(appState.user?.merchant_id || "")}')">↺ Khôi phục dữ liệu mẫu quán này</button>` : ""}
         <button class="btn-outline-sm btn-full" style="color:var(--crimson);border-color:#fecaca" type="button" onclick="logout()">Đăng xuất tài khoản</button>
-      </div>
-    `;
-  } else if (st.type === "handover_staff") {
-    bodyHtml = `
-      <div class="row-between">
-        <h3 class="card-h" style="font-size:15.5px">🔒 Giao máy sang Quầy nhân viên</h3>
-        <button class="btn-outline-sm" type="button" onclick="closeConfirmSheet()" aria-label="Đóng">✕</button>
-      </div>
-      <div class="callout callout-warn" style="margin:10px 0">
-        Khi giao máy: toàn bộ số dư ví chủ, Sổ Thuế, An toàn B2B và lịch sử hội thoại Nemo/Marlin sẽ bị xóa khỏi phiên trình duyệt. Muốn quay lại tài khoản chủ quán phải đăng xuất và nhập lại mật khẩu.
-      </div>
-      <div class="btn-row" style="margin-top:12px">
-        <button class="btn-outline-sm" style="min-height:44px;padding:0 14px" type="button" onclick="closeConfirmSheet()">Hủy</button>
-        <button class="btn-momo" style="flex:1" type="button" onclick="closeConfirmSheet();switchOwnerToStaffMode()">Xác nhận giao quầy</button>
       </div>
     `;
   } else if (st.type === "apply_plan") {
@@ -3965,75 +3927,6 @@ async function confirmSweepExecution() {
   if (!st || st.type !== "sweep") return;
   closeConfirmSheet();
   await runSweep(st.direction, st.amount, st.holdDays);
-}
-
-async function resetDemoDataAction(merchantId = null) {
-  const epoch = appState.sessionEpoch;
-  const { ok, status, data } = await apiRequest("/api/v1/system/reset-demo", {
-    method: "POST",
-    body: JSON.stringify({ merchant_id: merchantId }),
-  });
-  if (epoch !== appState.sessionEpoch) return;
-  if (!ok) {
-    if (status === 404) {
-      return showToast("Server đang chạy bản cũ (404). Hãy tắt và mở lại CHAY_HE_THONG.bat rồi F5 trình duyệt!");
-    }
-    return showToast(data?.detail || "Không thể đặt lại dữ liệu mẫu.");
-  }
-
-  appState.vendorCheckResult = null;
-  appState.vendorCheckDraft = null;
-  appState.selectedVendorInvoiceId = null;
-  appState.messageCheckResult = null;
-  appState.posImportResult = null;
-  appState.staffSaleStep = "form";
-  appState.staffSaleDraft = null;
-  appState.staffRefundResult = null;
-  appState.staffRefundState = {
-    step: "form",
-    orderId: "",
-    amount: "",
-    reason: "",
-    reviewPayload: null,
-    receipt: null,
-    blockedError: null,
-    testOverride: null,
-  };
-  appState.copilotPlanResult = null;
-  appState.copilotAdvice = null;
-  appState.cfoRagResult = null;
-  appState.cfoRagShowSources = false;
-  appState.moniSubTab = "chat";
-  appState.moniConversations = [];
-  appState.moniConversationId = null;
-  appState.moniMessages = [];
-  appState.moniDrafts = [];
-  appState.moniLoading = false;
-  appState.moniInput = "";
-  appState.moniModeNote = "";
-  appState.moniShowSources = {};
-  appState.moniSuggestedPrompts = [];
-  closeConfirmSheet();
-
-  const u = appState.user;
-  if (u) {
-    if (u.role === "owner") {
-      await Promise.all([loadCfoDashboard(), loadCfoRagStatus(), loadSafetyOverview(), loadMlAudit(), loadTaxSummary(), loadRecurring()]);
-      if (epoch !== appState.sessionEpoch || appState.user?.role !== "owner") return;
-      appState.lastUpdatedAt = new Date();
-      appState.lastSyncMs = Date.now();
-      renderOwnerPhone();
-    } else if (u.role === "staff") {
-      await loadStaffShift();
-      if (epoch !== appState.sessionEpoch || appState.user?.role !== "staff") return;
-      renderStaffPhone();
-    } else if (u.role === "consumer") {
-      await loadConsumerHome();
-      if (epoch !== appState.sessionEpoch || appState.user?.role !== "consumer") return;
-      renderConsumerPhone();
-    }
-  }
-  showToast(data.message || "Đã khôi phục dữ liệu mẫu!");
 }
 
 async function askCashflowRag(customQuestion = null) {
@@ -5357,7 +5250,6 @@ function renderConsumerPhone() {
           </div>
         </div>
         <div style="display:flex;gap:5px;align-items:center;flex:none">
-          ${appState.demoResetEnabled ? `<button class="head-logout" type="button" onclick="resetDemoDataAction(null)" title="Khôi phục dữ liệu mẫu ban đầu" aria-label="Khôi phục dữ liệu mẫu">↺</button>` : ""}
           <button class="head-logout" type="button" onclick="logout()" aria-label="Đăng xuất">${MoniIcons.svg("logout")}</button>
         </div>
       </div>
@@ -5569,17 +5461,6 @@ window.addEventListener("focus", async () => {
 document.addEventListener("DOMContentLoaded", async () => {
   clearAuthFormSecrets();
   hydrateCuteIcons(document);
-  const envRes = await apiRequest("/api/v1/system/env");
-  if (envRes.ok && envRes.data) {
-    appState.demoResetEnabled = Boolean(envRes.data.demo_reset_enabled);
-    if (Array.isArray(envRes.data.demo_merchant_ids)) {
-      appState.demoMerchantIds = envRes.data.demo_merchant_ids;
-    }
-  }
-  const loginResetBtn = document.getElementById("loginResetBtn");
-  if (loginResetBtn && !appState.demoResetEnabled) {
-    loginResetBtn.classList.add("hidden");
-  }
 
   const tok = getToken();
   if (tok) {

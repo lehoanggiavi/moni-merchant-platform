@@ -395,3 +395,39 @@
   - Kiểm chứng lại sau chỉnh sửa cuối (`MONI_SKIP_DOTENV=1`, AI keys rỗng): `Select-String` sạch chuỗi hiển thị `Moni` cũ, `node --check` 5/5 tệp JS đạt, `..\.venv\Scripts\python.exe -X utf8 scripts\verify.py` đạt **121 passed, 7 warnings (`64.64s`, exit code `0`)**. Chưa gọi LLM thật ra ngoài, chưa kiểm tra Chrome thật, chưa commit/push/merge.
 
 
+
+## 23. Mở rộng dữ liệu demo cả năm — 2026-12-03
+
+- Yêu cầu: mở rộng lịch sử mẫu từ đầu năm đến hiện tại. Điểm bắt đầu là main `4a095e3` (đã có Nemo/Marlin và giao diện mới); không thay giao diện, model AI hay công thức nghiệp vụ.
+- Thay đổi: `_seed_year_history` trong `backend/services/bootstrap_service.py` bổ sung các ngày còn thiếu từ 01/01 đến ngày demo cho đúng bốn cửa hàng mẫu. Có doanh thu QR/tiền mặt, giá vốn/vận hành tổng hợp theo ngày; hệ số ngành, cuối tuần và mùa vụ là giả định mô phỏng, không phải dữ liệu thực. Chi phí giả định để lại khoảng 3% chênh lệch thu/chi của phần bổ sung.
+- Đây là cơ chế sinh dữ liệu mới chạy trong ensure_dev_seed lúc khởi động/reset, không phải chỉ nạp dữ liệu một lần. Không ghi đè ngày đã có doanh thu, không cộng thêm vào số dư ví và không thêm dữ liệu cho quán tự đăng ký. Bỏ qua tháng có doanh thu tự khai dương để không tính hai lần.
+- Đồng hồ demo: `.env` cục bộ và `.env.example` đặt MONI_TODAY=auto; test vẫn dùng ngày cố định. Không thay API key. Nếu backend đang chạy không tự tải lại cấu hình thì cần khởi động lại để nhận ngày mới.
+- Dữ liệu trên SQLite hiện tại đã phủ 337 ngày đến 03/12/2026 cho cả bốn quán; tổng 7.823 dòng sổ. Doanh thu YTD: Mộc 775.647.000đ, Gia Hưng 670.889.000đ, An Yên 721.816.000đ, Linh COD 396.117.000đ. Các số này là dữ liệu mẫu.
+- Bằng chứng ở `../demo-ytd-20261203/result.json`, `monthly-demo-revenue.csv`, `year-tax-mobile.jpg`. Có SQLite snapshot và bản sao đã kiểm tra trong cùng thư mục. Lưu ý snapshot được tạo trước đợt nạp cuối 168 dòng; lúc đó ứng dụng đã tự bổ sung lịch sử đến ngày demo cũ 26/11, nên snapshot không phải bản trước toàn bộ đợt mở rộng. Các dòng gốc và số dư được giữ nguyên; dòng sinh mới đánh dấu DEMO-YTD.
+- Kiểm chứng: baseline 121/121 đạt; hai test mới tái hiện thiếu lịch sử rồi đạt; verify.py sau sửa đạt 123 passed, 7 warnings, 149.72s. Test kiểm tra đủ lịch ngày, không trùng khi chạy lại, giữ số dư, giữ tháng tự khai, bảo toàn quán tự mở và reset đúng phạm vi. Kiểm tra trên bản sao rồi nạp bổ sung lên DB hiện tại, đối chiếu các dòng đã có và số dư không đổi, chạy lại không thêm bản ghi.
+- Chrome trên bản sao/AI keys rỗng: đăng nhập Mộc, mở Thuế, ngày 03/12/2026, dữ liệu bắt đầu 01/01/2026, không thiếu tháng, đủ bốn quý và YTD 775.647.000đ (77,6%). Server thử 8041 dừng sau kiểm tra. Chưa commit/push; không gọi LLM ngoài hoặc giao dịch tiền thật.
+
+## 24. Chọn tháng trên thẻ doanh thu, giữ thay đổi tối thiểu — 2026-12-03
+
+- Yêu cầu: giữ thẻ và bố cục hiện tại, chỉ thêm chọn tháng; không thêm biểu đồ, quý/năm hoặc chỉ số mới.
+- Sửa duy nhất mã ứng dụng `frontend/js/app.js`: thêm revenueMonth trong trạng thái phiên và xóa khi đổi tài khoản; select từ tháng 1 đến tháng hiện tại; lọc dữ liệu taxCashflow có sẵn. Giữ cách cộng doanh thu/hoàn tiền và tách kênh cũ. Tháng trống hiện 0đ. Khi chọn chỉ dựng lại thẻ này, giữ nội dung đang nhập ở các thẻ khác; không gọi API ghi dữ liệu.
+- Thêm `tests/test_revenue_month_picker.py`: Node VM kiểm tra mặc định tháng hiện tại, đổi tháng, hoàn tiền trừ đúng kênh, bỏ chi phí/tiền vào khác/năm khác, tháng trống, giữ dữ liệu/số dư, giữ lựa chọn qua render, không chọn tháng tương lai và xóa lựa chọn khi kết thúc phiên. Đã thấy test thất bại trước khi thêm chức năng và đạt sau sửa.
+- Kiểm chứng: node --check app.js đạt; scripts/verify.py đạt 124 passed, 7 cảnh báo có sẵn, 146.07s, exit 0. Log `../demo-ytd-20261203/month-picker-verification.log`.
+- Chrome trên bản sao DB/AI tắt: vào Dòng tiền, chọn tháng qua control native bằng bàn phím; T1 tổng 74.337.000đ = QR 57.980.000đ + tiền mặt 16.357.000đ; T12 mặc định 7.516.000đ. Nhập nháp ô ghi thu/chi rồi đổi tháng vẫn giữ nháp, số dư ví giữ nguyên 57.068.000đ. Không tràn ngang ở 320/390/430px. Ảnh `../demo-ytd-20261203/month-picker-mobile.jpg`.
+- Không sửa backend hay giao diện khác trong lượt này; giữ các thay đổi dữ liệu cả năm đang có. Server thử 8041 dừng sau kiểm tra; chưa commit/push, chưa thử điện thoại thật.
+
+## 25. Bỏ Giao quầy và Khôi phục dữ liệu khỏi giao diện — 2026-12-03
+
+- Yêu cầu: bỏ Giao quầy, giữ Làm mới, xóa Khôi phục dữ liệu và dòng Phân tích dòng tiền chuyên sâu (RAG sổ quỹ).
+- Frontend: bỏ nút Giao quầy ở header/menu và hộp xác nhận/chuyển phiên; bỏ các nút Reset/Khôi phục ở đăng nhập, menu chủ và khách hàng cùng hàm reset phía người dùng và cấu hình frontend chỉ phục vụ các nút này. Bỏ mục thu gọn RAG chuyên sâu ở Dòng tiền, giữ lối tắt Hỏi Nemo về dòng tiền. Cập nhật trang xem trước, không đổi bố cục còn lại.
+- Nút Làm mới vẫn gọi refreshOwnerData(false), chỉ tải lại dữ liệu. Không sửa backend, API quản trị, dữ liệu, công thức tiền hay quyền; tài khoản nhân viên vẫn đăng nhập riêng. Các API backend switch-staff-mode/reset-demo còn giữ nguyên, đây là gỡ luồng phía giao diện theo phạm vi hiện tại.
+- Kiểm chứng: trước sửa test_ui_session_safety.py 4 passed; sau sửa scripts/verify.py 124 passed, 7 warnings, 154.70s, exit 0. Log ../demo-ytd-20261203/ui-simplify-verification.log. Cập nhật bài test phiên từ chuyển Giao quầy sang chủ đăng xuất rồi nhân viên đăng nhập bằng tài khoản riêng, vẫn kiểm tra xóa dữ liệu chủ, token và đồng bộ khác tab. Thêm kiểm tra các nút/hàm đã gỡ không còn, Làm mới còn hiện diện.
+- Chrome trên DB thử riêng, AI keys rỗng, cổng 8041: đăng nhập Mộc, bấm Làm mới, thời điểm cập nhật đổi từ 18:28:58 sang 18:29:23; số dư 57.068.000đ và 1.968 dòng sổ không đổi. Menu chủ chỉ còn thông tin tài khoản và Đăng xuất; Dòng tiền có một nút Làm mới, không còn Giao quầy/Khôi phục/RAG sổ quỹ, còn Hỏi Nemo. Đăng nhập không có Reset. Chrome desktop có giới hạn chiều rộng cửa sổ, chưa xác minh trên điện thoại thật. Không gọi AI thật, không commit/push.
+
+## 26. Làm mới phải đặt lại mẫu để thao tác demo — 2026-12-03
+
+- Người dùng làm rõ: cần nút Làm mới đặt lại dữ liệu demo thay vì chỉ tải lại. Nội dung mục 25 về hành vi nút được thay thế bởi mục này; Giao quầy, nút Khôi phục riêng và dòng RAG chuyên sâu vẫn bỏ.
+- Thay đổi frontend/js/app.js: hai nút Làm mới của chủ quán gọi refreshOwnerDemo. Kiểm tra chế độ development và danh sách quán mẫu từ API system/env, xác nhận tường minh trước khi POST system/reset-demo với merchant_id của quán đang mở (không gửi null để reset toàn hệ thống). Chặn bấm lặp khi đang xử lý, kiểm tra sessionEpoch trước tác động/hiển thị sau chờ API, báo lỗi khi thất bại. Quán tự tạo hoặc môi trường tắt reset vẫn chỉ tải lại. Thành công tải lại trang, giữ phiên đăng nhập và tab bằng token/hash sẵn có, loại bỏ bộ nhớ giao dịch/tư vấn cũ.
+- Tái sử dụng API reset và seed có sẵn, không sửa backend hay DB đang dùng. Các tác vụ tự tải lại khi đổi tab/focus vẫn gọi refreshOwnerData, không tự đặt lại mẫu.
+- Kiểm chứng: tests/test_demo_refresh.py 1 passed, bao gồm xác nhận/Hủy, phạm vi quán, tắt reset, lỗi API/mạng, bấm lặp, đổi phiên và vai trò nhân viên. Cập nhật test_ui_session_safety.py để khớp nút mới. scripts/verify.py 125 passed, 7 warnings, 141.15s; node --check và git diff --check đạt. Log ../demo-reset-20261203/verification.log.
+- Chrome: chạy cổng 8042 trên SQLite sao riêng ../demo-reset-20261203/isolated.sqlite3, không gọi LLM. Đăng nhập Mộc, Làm mới mở xác nhận; Hủy giữ ví 57.068.000đ. Xác nhận reset thành công, trang tự nạp lại vẫn đăng nhập, ví về 68.500.000đ, hóa đơn/giao dịch mẫu được khôi phục, bộ nhớ tư vấn cũ rỗng. Đối chiếu before.json và after.json: số dư các quán khác không đổi. Chưa thử điện thoại thật/production; không commit/push.
