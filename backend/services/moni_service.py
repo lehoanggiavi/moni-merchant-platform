@@ -185,7 +185,7 @@ GEMINI_FUNCTION_DECLARATIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "search_knowledge",
-        "description": "Tra cứu quy định nghiệp vụ MoMo Merchant, luật Thuế HKD 2026 (NĐ 68/2026, NĐ 141/2026, ngưỡng 1 tỷ/3 tỷ, chi tiền mặt 5 triệu), quy tắc Túi Thần Tài, B2B Digital Pause, Refund Audit và Vay Nhanh.",
+        "description": "Tra cứu quy định nghiệp vụ M Merchant, luật Thuế HKD 2026 (NĐ 68/2026, NĐ 141/2026, ngưỡng 1 tỷ/3 tỷ, chi tiền mặt 5 triệu), quy tắc Túi Thần Tài, B2B Digital Pause, Refund Audit và Vay Nhanh.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
