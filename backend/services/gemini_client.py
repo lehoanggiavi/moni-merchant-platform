@@ -309,12 +309,14 @@ _NV_EMBED_CACHE: Dict[Tuple[str, str], List[float]] = {}
 
 
 def _nvidia_chat(messages: List[Dict[str, Any]], *, tools: Optional[List[Dict[str, Any]]] = None,
-                 temperature: float = 0.2, max_tokens: int = 1500, timeout: float = 25.0) -> Tuple[Optional[Dict[str, Any]], str]:
+                 temperature: float = 0.2, max_tokens: int = 1500, timeout: float = 25.0,
+                 model: Optional[str] = None) -> Tuple[Optional[Dict[str, Any]], str]:
     cfg = get_settings()
     if not cfg.nvidia_api_key:
         return None, "Chưa cấu hình NVIDIA_API_KEY."
+    nv_model = model or cfg.nvidia_model
     body: Dict[str, Any] = {
-        "model": cfg.nvidia_model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens,
+        "model": nv_model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens,
         # Tắt suy luận: trả lời trong vài giây thay vì ~40s, chất lượng tiếng Việt vẫn tốt (đã đo)
         "chat_template_kwargs": {"enable_thinking": False},
     }
@@ -331,11 +333,11 @@ def _nvidia_chat(messages: List[Dict[str, Any]], *, tools: Optional[List[Dict[st
                 continue
             break
         if resp is None or resp.status_code != 200:
-            return None, f"NVIDIA ({cfg.nvidia_model}) trả HTTP {getattr(resp, 'status_code', '?')}."
+            return None, f"NVIDIA ({nv_model}) trả HTTP {getattr(resp, 'status_code', '?')}."
         choices = resp.json().get("choices") or []
         if not choices:
-            return None, f"NVIDIA ({cfg.nvidia_model}) không trả kết quả."
-        return choices[0].get("message") or {}, f"Đang chạy {cfg.nvidia_model} (NVIDIA NIM)."
+            return None, f"NVIDIA ({nv_model}) không trả kết quả."
+        return choices[0].get("message") or {}, f"Đang chạy {nv_model} (NVIDIA NIM)."
     except Exception as exc:
         return None, f"Không kết nối được NVIDIA ({type(exc).__name__})."
 
@@ -354,12 +356,13 @@ def call_gemini_generate_json(
     nv_note = ""
     if cfg.nvidia_api_key:
         msg, nv_note = _nvidia_chat([{"role": "system", "content": system_prompt + "\nChỉ trả về một đối tượng JSON hợp lệ."},
-                                     {"role": "user", "content": user_prompt}], temperature=temperature, timeout=timeout)
+                                     {"role": "user", "content": user_prompt}], temperature=temperature, timeout=timeout,
+                                    model=cfg.nvidia_fast_model)
         parsed = extract_json_object((msg or {}).get("content") or "") if msg is not None else None
         if parsed is not None:
             return parsed, nv_note
         if msg is not None:
-            nv_note = f"NVIDIA ({cfg.nvidia_model}) trả JSON chưa đúng định dạng."
+            nv_note = f"NVIDIA ({cfg.nvidia_fast_model}) trả JSON chưa đúng định dạng."
         if not cfg.gemini_api_key:
             return None, nv_note
     parsed, note = _gemini_generate_json(system_prompt, user_prompt, model=model, temperature=temperature,

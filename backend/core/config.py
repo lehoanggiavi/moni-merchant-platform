@@ -100,7 +100,12 @@ class Settings:
 
     @property
     def nvidia_model(self) -> str:
-        return os.environ.get("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b").strip()
+        return os.environ.get("NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b").strip()
+
+    @property
+    def nvidia_fast_model(self) -> str:
+        """Mô hình nhanh cho việc trả JSON có cấu trúc (Lập phương án): Ultra mất 15–40s cho việc này."""
+        return os.environ.get("NVIDIA_FAST_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b").strip()
 
     @property
     def nvidia_embedding_model(self) -> str:
