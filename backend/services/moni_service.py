@@ -438,15 +438,15 @@ def _dedupe_sources(sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def _suggest_followups(used_tools: List[str], focus: Dict[str, Any], has_deficit: bool, pending_risks: int) -> List[str]:
     prompts: List[str] = []
     if has_deficit:
-        prompts.append("Mô phỏng phương án xử lý thiếu hụt 14 ngày tới")
+        prompts.append("Phương án bù thiếu hụt?")
     if pending_risks > 0:
-        prompts.append("Giải thích cảnh báo an toàn đang chờ xử lý")
+        prompts.append("Cảnh báo nào đang chờ?")
     if "get_tax_and_compliance" not in used_tools:
-        prompts.append("Kiểm tra ngưỡng thuế 1 tỷ và khoản chi tiền mặt trên 5 triệu")
+        prompts.append("Còn bao xa ngưỡng 1 tỷ?")
     if "get_overview" not in used_tools:
-        prompts.append("Tổng hợp nhanh tình hình tiền, rủi ro và thuế hôm nay")
+        prompts.append("Tóm tắt hôm nay")
     if not prompts:
-        prompts.append("Cân đối Túi Thần Tài và các hóa đơn sắp đến hạn tuần này")
+        prompts.append("Có nên gửi Túi Thần Tài?")
     return prompts[:3]
 
 

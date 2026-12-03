@@ -2281,8 +2281,8 @@ function renderMoniChatPanel(cfo) {
   const lastBot = [...msgs].reverse().find((m) => m.role === "assistant");
   appState.moniSuggestedPrompts = Array.isArray(lastBot?.suggested_prompts) ? lastBot.suggested_prompts : [];
   const followups = appState.moniSuggestedPrompts.length
-    ? `<div class="quick-chips" style="margin-top:8px">${appState.moniSuggestedPrompts
-        .map((p, idx) => `<button class="qchip" type="button" onclick="sendMoniSuggestedPrompt(${idx})">${esc(p)}</button>`)
+    ? `<div class="quick-chips moni-followups">${appState.moniSuggestedPrompts
+        .map((p, idx) => `<button class="qchip" type="button" title="${esc(p)}" onclick="sendMoniSuggestedPrompt(${idx})">${esc(p)}</button>`)
         .join("")}</div>`
     : "";
 
