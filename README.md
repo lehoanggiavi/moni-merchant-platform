@@ -15,7 +15,7 @@ Track: **Trợ lý AI** và **Chống lừa đảo**.
 
 ## 1. Tài khoản thử
 
-Trang đăng nhập có mục **Thử nhanh quán mẫu**: chạm một thẻ quán là vào, không cần gõ mật khẩu. Nút **↻ Reset** đưa số dư và hóa đơn của 4 quán mẫu về trạng thái ban đầu.
+Trang đăng nhập có mục **Thử nhanh quán mẫu**: chạm một thẻ quán là vào, không cần gõ mật khẩu. Trong app, nút **↻ Làm mới** ở đầu trang đưa quán mẫu đang mở về dữ liệu ban đầu (chỉ chủ quán, chỉ quán của mình; bật bằng `DEMO_RESET_ENABLED=1`).
 
 | Vai | Email | Mật khẩu |
 |---|---|---|

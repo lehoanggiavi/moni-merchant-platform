@@ -6,6 +6,7 @@ primary_region = "sin"
 
 [env]
   APP_ENV = "production"
+  DEMO_RESET_ENABLED = "1"  # nút Làm mới: chủ quán mẫu đặt lại dữ liệu quán của chính mình
   PORT = "8080"
   DATABASE_URL = "sqlite:////data/moni_v2.db"  # bản tích hợp; moni.db cũ giữ nguyên trên volume
   # AI: NVIDIA NIM là nguồn chính, Gemini là dự phòng (key đặt bằng `fly secrets set`, không ghi ở đây)

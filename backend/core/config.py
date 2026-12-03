@@ -155,6 +155,11 @@ class Settings:
         return os.environ.get("QWEN_MODEL", "qwen-plus").strip()
 
     @property
+    def demo_reset_owner_only(self) -> bool:
+        """Bật nút Làm mới (đặt lại quán mẫu) ngoài môi trường dev: chỉ chủ quán đã đăng nhập, chỉ quán của mình."""
+        return os.environ.get("DEMO_RESET_ENABLED", "").strip().lower() in ("1", "true", "yes")
+
+    @property
     def today(self) -> date:
         raw = os.environ.get("MONI_TODAY", "").strip()
         if raw.lower() in ("auto", "today"):
