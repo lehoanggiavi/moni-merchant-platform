@@ -84,5 +84,23 @@ class DemoResetOwnerOnlyTest(unittest.TestCase):
         self.assertTrue(res.get("ok", True))
 
 
+    def test_reset_clears_judge_created_records(self) -> None:
+        from datetime import datetime
+        from backend.models.entities import TaxFiling
+        from backend.models.recurring import RecurringExpense
+        from backend.models.tax import TaxOpeningRevenue
+        from backend.services.bootstrap_service import reset_demo_data
+
+        db = self.db_mod.SessionLocal()
+        try:
+            db.add(RecurringExpense(merchant_id="cafe_moc", name="QA lương", expense_group="mat_bang", amount=9_000_000, day_of_month=5, created_at="2026-11-26T00:00:00"))
+            db.add(TaxOpeningRevenue(merchant_id="cafe_moc", year=2026, month=1, amount=50_000_000, updated_at="2026-11-26T00:00:00"))
+            db.commit()
+            reset_demo_data(db, "cafe_moc")
+            for model in (RecurringExpense, TaxOpeningRevenue, TaxFiling):
+                self.assertEqual(db.query(model).filter(model.merchant_id == "cafe_moc").count(), 0, model.__name__)
+        finally:
+            db.close()
+
 if __name__ == "__main__":
     unittest.main()

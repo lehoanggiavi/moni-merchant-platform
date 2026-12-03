@@ -74,11 +74,16 @@ python -m uvicorn backend.main:app --port 8000
 
 - Mở http://127.0.0.1:8000 . Lần chạy đầu tự tạo CSDL SQLite ở `instance/` và dữ liệu mẫu.
 - Windows có thể nhấp đúp `CHAY_HE_THONG.bat`.
-- Chạy kiểm thử: `pytest -q` (116 test).
+- Chạy kiểm thử: `pytest -q` (128 test; một số test giao diện cần Node.js).
 - **Không có khóa AI** thì app vẫn chạy đủ: trợ lý rơi về bộ luật có sẵn và hiện nhãn cho biết đang dùng chế độ luật.
 - Deploy: xem `DEPLOY.md` (Fly.io, 1 máy, volume lưu SQLite) hoặc `Dockerfile` / `docker-compose.yml`.
 
 Biến môi trường chính (xem `.env.example`): `JWT_SECRET_KEY`, `NVIDIA_API_KEY`, `NVIDIA_MODEL`, `NVIDIA_FAST_MODEL`, `GEMINI_API_KEY`, `MONI_TODAY` (ngày giả lập cho dữ liệu mẫu).
+
+**Tài liệu kèm theo** (thư mục `docs/`):
+- `Moni_Huong_dan_A4.pdf`: hướng dẫn dùng thử một trang (nguồn: `huong-dan-a4.html`).
+- `Huong_dan_kiem_thu_An_toan.pdf`: kịch bản kiểm thử từng bước các tình huống An toàn B2B/POS (nguồn LaTeX: `.tex`).
+- `ml_pipeline/README.md`: cách sinh dữ liệu và huấn luyện mô hình rủi ro.
 
 ## 4. Công nghệ và kiến trúc
 
@@ -134,6 +139,7 @@ Giao diện không dùng framework JavaScript hay thư viện CDN nào.
 ## 8. Nguồn dữ liệu và cơ sở pháp lý
 
 - **Không dùng API hay dữ liệu thật của MoMo.** Ví, giao dịch, quán, khách, hóa đơn nhà cung cấp đều là **dữ liệu mô phỏng** do nhóm tự tạo (`backend/services/bootstrap_service.py`).
+  - 4 quán mẫu có doanh thu và chi phí tổng hợp từng ngày từ 01/01 đến hôm nay (ghi chú `DEMO-YTD`), theo mùa vụ, để Sổ Thuế có đủ 12 tháng. Hạn hóa đơn mẫu tính theo ngày hiện tại.
 - **Dữ liệu huấn luyện ML** (`ml_pipeline/data/`): tự sinh bằng `ml_pipeline/generate_datasets.py` (seed 2026): 12.559 giao dịch hoàn tiền POS, 7.200 hóa đơn nhà cung cấp, 2.400 tin nhắn. Không chứa dữ liệu cá nhân thật.
   - Lưu ý trung thực: điểm đánh giá trong `ml_pipeline/artifacts/EVALUATION_REPORT.md` đo trên dữ liệu tự sinh nên **không** phản ánh hiệu năng trên dữ liệu thật. Cần chạy shadow mode trên dữ liệu thật trước khi dùng mô hình để chặn.
 - **File POS mẫu:** tự tạo, mô phỏng định dạng xuất hóa đơn của phần mềm bán hàng; không lấy từ hệ thống của KiotViet hay Sapo.
@@ -152,5 +158,5 @@ Giao diện không dùng framework JavaScript hay thư viện CDN nào.
 ## 10. Giới hạn đã biết
 
 - Số thuế là ước tính; công thức và tỷ lệ theo ngành chưa đối chiếu hết với văn bản gốc.
-- Ngày của dữ liệu mẫu cố định quanh cuối tháng 11/2026, nên một số hóa đơn có thể hiện "quá hạn" khi xem vào ngày khác.
 - Trợ lý AI phụ thuộc hạn mức API miễn phí; khi hết hạn mức sẽ rơi về bộ luật.
+- 4 quán mẫu dùng chung cho mọi người xem: một người bấm **↻ Làm mới** thì quán đó trở về dữ liệu ban đầu cho tất cả. Muốn dữ liệu riêng, hãy tự đăng ký quán mới.

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend.core.config import get_settings
 from backend.core.security import hash_password
 from backend.models.entities import (
+    TaxFiling,
     CodBatch,
     CustomerDebt,
     CustomerDeposit,
@@ -25,7 +26,8 @@ from backend.models.entities import (
     TttTransfer,
     User,
 )
-from backend.models.tax import TaxOpeningRevenue
+from backend.models.tax import TaxDocument, TaxOpeningRevenue
+from backend.models.recurring import RecurringExpense
 
 DEMO_MERCHANT_IDS = ("cafe_moc", "taphoa_giahung", "spa_anyen", "shop_linhcod")
 
@@ -734,6 +736,7 @@ def reset_demo_data(db: Session, merchant_id: Optional[str] = None) -> Dict[str,
         targets = list(DEMO_MERCHANT_IDS)
 
     for model in (
+        TaxDocument,  # chứng từ đính kèm bút sổ: xóa trước LedgerEntry
         MoniActionDraft,
         MoniMessage,
         MoniConversation,
@@ -744,6 +747,9 @@ def reset_demo_data(db: Session, merchant_id: Optional[str] = None) -> Dict[str,
         CustomerDeposit,
         CodBatch,
         TttTransfer,
+        TaxFiling,  # nháp 01/CNKD giám khảo lưu
+        TaxOpeningRevenue,  # doanh thu tự khai các tháng trước
+        RecurringExpense,  # chi cố định hằng tháng (nếu không xóa sẽ sinh lại hóa đơn CD-…)
     ):
         db.query(model).filter(model.merchant_id.in_(targets)).delete(synchronize_session=False)
 
