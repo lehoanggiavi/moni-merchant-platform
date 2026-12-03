@@ -10,6 +10,7 @@ const appState = {
   mlAudit: null,
   taxSummary: null,
   taxCashflow: null,
+  revenueMonth: "",
   recurring: null,
   staffShift: null,
   posImportResult: null,
@@ -129,6 +130,7 @@ function resetAllSessionState() {
   appState.mlAudit = null;
   appState.taxSummary = null;
   appState.taxCashflow = null;
+  appState.revenueMonth = "";
   appState.recurring = null;
   appState.staffShift = null;
   appState.posImportResult = null;
@@ -1868,15 +1870,15 @@ async function exportTaxCsv() {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
-// Dòng tiền: doanh thu tháng này theo kênh (lấy từ bảng phân loại của Sổ Thuế). Chỉ hiển thị:
+// Dòng tiền: doanh thu tháng được chọn theo kênh (lấy từ bảng phân loại của Sổ Thuế). Chỉ hiển thị:
 // tiền mặt nằm ở két, không cộng vào số dư ví hay dự báo 14 ngày.
 function renderRevenueByChannelCard() {
   const t = appState.taxCashflow;
   const today = appState.taxSummary?.today;
   if (!t || !today) return "";
-  const ym = today.slice(0, 7);
+  const months = Array.from({ length: Number(today.slice(5, 7)) }, (_, i) => `${today.slice(0, 4)}-${String(i + 1).padStart(2, "0")}`);
+  const ym = months.includes(appState.revenueMonth) ? appState.revenueMonth : today.slice(0, 7);
   const rows = t.rows.filter((r) => r.date.startsWith(ym) && (r.group === "Doanh thu" || r.group === "Giảm trừ doanh thu"));
-  if (!rows.length) return "";
   const by = {};
   rows.forEach((r) => (by[r.channel] = (by[r.channel] || 0) + r.amount));
   const items = Object.entries(by).sort((a, b) => b[1] - a[1]);
@@ -1885,14 +1887,15 @@ function renderRevenueByChannelCard() {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <h3 class="card-h">📈 Doanh thu T${Number(ym.slice(5))}</h3>
-        <strong>${fmtVnd(total)}</strong>
+        <h3 class="card-h" style="flex:1">📈 <select id="revenueMonth" class="input" aria-label="Chọn tháng doanh thu năm ${today.slice(0, 4)}" style="width:100%;max-width:165px;min-width:0;min-height:36px;padding:5px 8px;font-size:13px" onchange="appState.revenueMonth=this.value;this.closest('.card').outerHTML=renderRevenueByChannelCard()">${months.map((m) => `<option value="${m}"${m === ym ? " selected" : ""}>Doanh thu T${Number(m.slice(5))}</option>`).join("")}</select></h3>
+        <strong style="white-space:nowrap">${fmtVnd(total)}</strong>
       </div>
       ${items.map(([ch, v]) => `
         <div style="margin:6px 0">
           <div class="row-between" style="font-size:12.5px"><span>${esc(ch)}</span><strong>${fmtVnd(v)}</strong></div>
           <div style="height:6px;background:#eef0f4;border-radius:999px;overflow:hidden;margin-top:3px"><div style="height:100%;width:${Math.round((Math.abs(v) / max) * 100)}%;background:${ch === "Tiền mặt" ? "var(--amber)" : "var(--momo-magenta)"}"></div></div>
         </div>`).join("")}
+      ${rows.length ? "" : `<div class="muted-sm">Chưa có doanh thu trong tháng này.</div>`}
       <div class="muted-sm" style="margin-top:6px">Tiền mặt ở két, không tính vào số dư ví. <a href="#" onclick="switchOwnerTab('tax');return false">Sổ Thuế →</a></div>
     </div>`;
 }

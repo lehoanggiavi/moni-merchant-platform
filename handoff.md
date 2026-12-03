@@ -395,3 +395,23 @@
   - Kiểm chứng lại sau chỉnh sửa cuối (`MONI_SKIP_DOTENV=1`, AI keys rỗng): `Select-String` sạch chuỗi hiển thị `Moni` cũ, `node --check` 5/5 tệp JS đạt, `..\.venv\Scripts\python.exe -X utf8 scripts\verify.py` đạt **121 passed, 7 warnings (`64.64s`, exit code `0`)**. Chưa gọi LLM thật ra ngoài, chưa kiểm tra Chrome thật, chưa commit/push/merge.
 
 
+
+## 23. Mở rộng dữ liệu demo cả năm — 2026-12-03
+
+- Yêu cầu: mở rộng lịch sử mẫu từ đầu năm đến hiện tại. Điểm bắt đầu là main `4a095e3` (đã có Nemo/Marlin và giao diện mới); không thay giao diện, model AI hay công thức nghiệp vụ.
+- Thay đổi: `_seed_year_history` trong `backend/services/bootstrap_service.py` bổ sung các ngày còn thiếu từ 01/01 đến ngày demo cho đúng bốn cửa hàng mẫu. Có doanh thu QR/tiền mặt, giá vốn/vận hành tổng hợp theo ngày; hệ số ngành, cuối tuần và mùa vụ là giả định mô phỏng, không phải dữ liệu thực. Chi phí giả định để lại khoảng 3% chênh lệch thu/chi của phần bổ sung.
+- Đây là cơ chế sinh dữ liệu mới chạy trong ensure_dev_seed lúc khởi động/reset, không phải chỉ nạp dữ liệu một lần. Không ghi đè ngày đã có doanh thu, không cộng thêm vào số dư ví và không thêm dữ liệu cho quán tự đăng ký. Bỏ qua tháng có doanh thu tự khai dương để không tính hai lần.
+- Đồng hồ demo: `.env` cục bộ và `.env.example` đặt MONI_TODAY=auto; test vẫn dùng ngày cố định. Không thay API key. Nếu backend đang chạy không tự tải lại cấu hình thì cần khởi động lại để nhận ngày mới.
+- Dữ liệu trên SQLite hiện tại đã phủ 337 ngày đến 03/12/2026 cho cả bốn quán; tổng 7.823 dòng sổ. Doanh thu YTD: Mộc 775.647.000đ, Gia Hưng 670.889.000đ, An Yên 721.816.000đ, Linh COD 396.117.000đ. Các số này là dữ liệu mẫu.
+- Bằng chứng ở `../demo-ytd-20261203/result.json`, `monthly-demo-revenue.csv`, `year-tax-mobile.jpg`. Có SQLite snapshot và bản sao đã kiểm tra trong cùng thư mục. Lưu ý snapshot được tạo trước đợt nạp cuối 168 dòng; lúc đó ứng dụng đã tự bổ sung lịch sử đến ngày demo cũ 26/11, nên snapshot không phải bản trước toàn bộ đợt mở rộng. Các dòng gốc và số dư được giữ nguyên; dòng sinh mới đánh dấu DEMO-YTD.
+- Kiểm chứng: baseline 121/121 đạt; hai test mới tái hiện thiếu lịch sử rồi đạt; verify.py sau sửa đạt 123 passed, 7 warnings, 149.72s. Test kiểm tra đủ lịch ngày, không trùng khi chạy lại, giữ số dư, giữ tháng tự khai, bảo toàn quán tự mở và reset đúng phạm vi. Kiểm tra trên bản sao rồi nạp bổ sung lên DB hiện tại, đối chiếu các dòng đã có và số dư không đổi, chạy lại không thêm bản ghi.
+- Chrome trên bản sao/AI keys rỗng: đăng nhập Mộc, mở Thuế, ngày 03/12/2026, dữ liệu bắt đầu 01/01/2026, không thiếu tháng, đủ bốn quý và YTD 775.647.000đ (77,6%). Server thử 8041 dừng sau kiểm tra. Chưa commit/push; không gọi LLM ngoài hoặc giao dịch tiền thật.
+
+## 24. Chọn tháng trên thẻ doanh thu, giữ thay đổi tối thiểu — 2026-12-03
+
+- Yêu cầu: giữ thẻ và bố cục hiện tại, chỉ thêm chọn tháng; không thêm biểu đồ, quý/năm hoặc chỉ số mới.
+- Sửa duy nhất mã ứng dụng `frontend/js/app.js`: thêm revenueMonth trong trạng thái phiên và xóa khi đổi tài khoản; select từ tháng 1 đến tháng hiện tại; lọc dữ liệu taxCashflow có sẵn. Giữ cách cộng doanh thu/hoàn tiền và tách kênh cũ. Tháng trống hiện 0đ. Khi chọn chỉ dựng lại thẻ này, giữ nội dung đang nhập ở các thẻ khác; không gọi API ghi dữ liệu.
+- Thêm `tests/test_revenue_month_picker.py`: Node VM kiểm tra mặc định tháng hiện tại, đổi tháng, hoàn tiền trừ đúng kênh, bỏ chi phí/tiền vào khác/năm khác, tháng trống, giữ dữ liệu/số dư, giữ lựa chọn qua render, không chọn tháng tương lai và xóa lựa chọn khi kết thúc phiên. Đã thấy test thất bại trước khi thêm chức năng và đạt sau sửa.
+- Kiểm chứng: node --check app.js đạt; scripts/verify.py đạt 124 passed, 7 cảnh báo có sẵn, 146.07s, exit 0. Log `../demo-ytd-20261203/month-picker-verification.log`.
+- Chrome trên bản sao DB/AI tắt: vào Dòng tiền, chọn tháng qua control native bằng bàn phím; T1 tổng 74.337.000đ = QR 57.980.000đ + tiền mặt 16.357.000đ; T12 mặc định 7.516.000đ. Nhập nháp ô ghi thu/chi rồi đổi tháng vẫn giữ nháp, số dư ví giữ nguyên 57.068.000đ. Không tràn ngang ở 320/390/430px. Ảnh `../demo-ytd-20261203/month-picker-mobile.jpg`.
+- Không sửa backend hay giao diện khác trong lượt này; giữ các thay đổi dữ liệu cả năm đang có. Server thử 8041 dừng sau kiểm tra; chưa commit/push, chưa thử điện thoại thật.
