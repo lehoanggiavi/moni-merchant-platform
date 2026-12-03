@@ -173,9 +173,11 @@ function fmtVnd(val) {
 }
 
 function fmtShort(val) {
+  // Số rút gọn kiểu Việt: 20tr, 12,5tr, 1,02 tỷ, 850k (bỏ ",0" thừa, dấu phẩy thập phân)
   const num = Number(val) || 0;
-  if (Math.abs(num) >= 1e9) return (num / 1e9).toFixed(2) + " tỷ";
-  if (Math.abs(num) >= 1e6) return (num / 1e6).toFixed(1) + "tr";
+  const vi = (x, d) => x.toFixed(d).replace(/\.?0+$/, "").replace(".", ",");
+  if (Math.abs(num) >= 1e9) return vi(num / 1e9, 2) + " tỷ";
+  if (Math.abs(num) >= 1e6) return vi(num / 1e6, 1) + "tr";
   if (Math.abs(num) >= 1e3) return Math.round(num / 1e3) + "k";
   return String(Math.round(num));
 }
@@ -752,7 +754,7 @@ function renderPayablesAndDebtsSection(cfo) {
               ${isPartial ? `<div class="muted-sm" style="margin:2px 0;color:var(--emerald)">Đã trả ${fmtShort(p.paid_amount)} / ${fmtShort(p.amount)} · Còn lại ${fmtShort(remAmt)}</div>` : ""}
             </div>
             <span class="badge ${isPaid ? "badge-ok" : isHold || p.days_left <= 3 ? "badge-danger" : "badge-warn"}">
-              ${isPaid ? "Đã trả" : isHold ? "Đang xác minh" : `Còn ${p.days_left} ngày`}
+              ${isPaid ? "Đã trả" : isHold ? "Đang xác minh" : p.days_left < 0 ? `Quá hạn ${-p.days_left} ngày` : p.days_left === 0 ? "Đến hạn hôm nay" : `Còn ${p.days_left} ngày`}
             </span>
           </div>
           <div class="row-between" style="margin-top:6px">
@@ -771,7 +773,7 @@ function renderPayablesAndDebtsSection(cfo) {
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:8px">
-        <h3 class="card-h">📦 Các khoản phải trả (${esc(cfo.profile.short_label)})</h3>
+        <h3 class="card-h">📦 Phải trả</h3>
         <button class="btn-outline-sm" type="button" onclick="appState.showAddPayableForm=!appState.showAddPayableForm;renderOwnerPhone()">+ Thêm khoản chi</button>
       </div>
       ${twoWaySummary}
@@ -1600,7 +1602,7 @@ function renderCashflowRagSection(cfo) {
           <span class="badge ${isGemini ? "badge-ok" : "badge-pink"}">${isGemini ? MONI_AI_BADGE : "🧮 Tính trực tiếp"}</span>
           <span class="muted-sm" style="margin:0;font-size:11px">Truy xuất ${stats.retrieved_count || sources.length}/${stats.total_chunks || "?"} nguồn · ${stats.vector_used ? "Embedding + BM25" : "Lexical"} (${stats.latency_ms || 0}ms)</span>
         </div>
-        <div class="moni-answer">${renderMarkdown(res.answer)}</div>
+        <div class="moni-answer" data-reveal="${esc(appState.cfoRagRevealKey || "")}">${renderMarkdown(res.answer)}</div>
         ${metricsHtml}
         ${recsHtml}
         ${planHtml}
@@ -2084,7 +2086,7 @@ function renderMoniChatPanel(cfo) {
                   .join("")}</div>`
               : "";
           return `
-            <div class="moni-msg-bot">
+            <div class="moni-msg-bot" data-reveal="moni-${esc(String(m.id || idx))}">
               <div class="row-between" style="margin-bottom:4px">
                 <strong style="font-size:12px;color:var(--momo-magenta);display:inline-flex;align-items:center;gap:4px">${MoniIcons.svg("sparkle")} Moni</strong>
                 ${m.mode === "gemini_tools" ? "" : `<span class="badge badge-pink" style="font-size:10px">${modeLabel}</span>`}
@@ -2194,7 +2196,7 @@ function renderCopilotTab(cfo) {
             ${res.engine_mode === "tax_book" ? "🧾 Từ Sổ Thuế (ước tính)" : res.engine_mode === "gemini_structured" || res.engine_mode === "qwen_structured" ? MONI_AI_BADGE : "🧮 Lập kế hoạch đối chiếu"}
           </span>
         </div>
-        <div class="moni-answer">${renderMarkdown(res.direct_answer)}</div>
+        <div class="moni-answer" data-reveal="${esc(appState.copilotRevealKey || "")}">${renderMarkdown(res.direct_answer)}</div>
         ${res.diagnosis ? `<div class="muted-sm" style="margin:6px 0 0"><strong>Căn cứ số liệu:</strong> ${esc(res.diagnosis)}</div>` : ""}
       </div>
 
@@ -3381,6 +3383,8 @@ async function askCashflowRag(customQuestion = null) {
   }
   appState.cfoRagResult = data;
   appState.cfoRagStale = false;
+  appState.cfoRagRevealKey = `rag-${Date.now()}`;
+  window.MoniReveal && MoniReveal.expect(appState.cfoRagRevealKey);
   renderOwnerPhone();
 }
 
@@ -3480,6 +3484,12 @@ async function sendMoniChat(customMsg = null, contextObj = null) {
   }
   appState.moniConversationId = data.conversation_id;
   appState.moniModeNote = data.model_status || "";
+  // Tin trả lời mới = tin Moni cuối cùng SAU khi tải lại cuộc trò chuyện (số tin Moni phải tăng)
+  const botsBefore = (appState.moniMessages || []).filter((m) => m.role !== "user").length;
+  window.MoniReveal && MoniReveal.expectWhen(() => {
+    const bots = (appState.moniMessages || []).filter((m) => m.role !== "user");
+    return bots.length > botsBefore ? `moni-${bots[bots.length - 1].id}` : null;
+  });
   await Promise.all([openMoniConversation(data.conversation_id), loadMoniConversations()]);
   const feed = document.getElementById("moniChatFeed");
   if (feed) feed.scrollTop = feed.scrollHeight;
@@ -3522,6 +3532,8 @@ async function askCopilotPlanner(customQuestion = null) {
     return showToast(data?.detail || "Không phân tích được kế hoạch.");
   }
   appState.copilotPlanResult = data;
+  appState.copilotRevealKey = `plan-${Date.now()}`;
+  window.MoniReveal && MoniReveal.expect(appState.copilotRevealKey);
   renderOwnerPhone();
 }
 

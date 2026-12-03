@@ -316,3 +316,71 @@ details.more.action + details.more.action { margin-top: 0; }
 .md-table td { min-width: 64px; }
 .md-table tr:last-child td { border-bottom: 0; }
 .md-table .num { text-align: right; white-space: nowrap; }
+
+/* ---------- Hiệu ứng chữ chạy ra (kiểu streaming) ---------- */
+.rv-enter { animation: rvEnter .32s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes rvEnter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* Nội dung "mọc" dần như streaming: phần chưa tới thì ẩn hẳn (không giữ chỗ), từ vừa tới thì mờ -> rõ */
+.rv-running .rv-w:not(.rv-on), .rv-running .rv-block:not(.rv-on) { display: none; }
+.rv-running .rv-w.rv-on { animation: rvWord .35s ease both; }
+.rv-running .rv-block.rv-on { animation: rvEnter .35s ease both; }
+@keyframes rvWord { from { opacity: 0; filter: blur(3px); } to { opacity: 1; filter: none; } }
+/* Khối (đoạn, mục danh sách, tiêu đề) chưa có chữ nào thì ẩn luôn, kể cả số thứ tự */
+.rv-running .md > :not(.rv-block):not(:has(.rv-on)) { display: none; }
+.rv-running .md li:not(:has(.rv-on)) { display: none; }
+/* Nhãn nguồn, nút xem nguồn: hiện sau khi chữ chạy xong */
+.moni-msg-bot.rv-running > :not(.md):not(.row-between) { opacity: 0; }
+.moni-msg-bot.rv-done > :not(.md):not(.row-between) { animation: rvEnter .3s ease both; }
+.rv-caret { display: inline-block; width: 7px; height: 1.05em; margin-left: 2px; vertical-align: -0.15em; border-radius: 2px;
+            background: var(--momo-magenta); animation: rvBlink .9s steps(1) infinite; }
+@keyframes rvBlink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .rv-enter { animation: none; } .rv-caret { display: none; } }
+
+/* ---------- Không gãy dòng ở nhãn, nút nhỏ, tab ---------- */
+.badge, .btn-outline-sm, .btn-sm-momo, .seg-btn, .qchip, .head-logout { white-space: nowrap; }
+.btn-outline-sm, .btn-sm-momo { flex: none; }
+.card-h { min-width: 0; }
+
+/* ---------- Thẻ số dư: điểm nhấn kiểu ví điện tử (nền magenta, số trắng lớn) ---------- */
+.card.balance-card {
+  background: radial-gradient(120% 140% at 100% 0%, #d3268e 0%, #a50064 48%, #7d004c 100%);
+  color: #fff; box-shadow: 0 10px 24px rgba(125, 0, 76, 0.28); position: relative; overflow: hidden;
+}
+.card.balance-card::after { /* vòng sáng trang trí, rất nhẹ */
+  content: ""; position: absolute; width: 220px; height: 220px; right: -70px; top: -90px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,255,255,.18), rgba(255,255,255,0) 70%); pointer-events: none;
+}
+.card.balance-card > * { position: relative; z-index: 1; }
+.card.balance-card .muted-sm, .card.balance-card .muted-sm span { color: rgba(255,255,255,.85) !important; font-weight: 600; }
+.card.balance-card [style*="font-size:22px"] {
+  color: #fff !important; font-family: var(--font-display); font-size: 30px !important; letter-spacing: -0.02em; margin: 8px 0 12px !important;
+}
+.card.balance-card .btn-outline-sm { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.35); color: #fff; }
+.card.balance-card [style*="background:var(--momo-blush)"] { background: rgba(255,255,255,.14) !important; color: #fff; }
+.card.balance-card [style*="background:var(--momo-blush)"] strong { color: #fff !important; }
+.card.balance-card .btn-emerald, .card.balance-card .btn-momo { background: #fff; color: var(--momo-magenta); box-shadow: none; margin-top: 10px; }
+.card.balance-card { border: 1px solid rgba(255,255,255,.22); }
+.head-shop { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
+
+/* ---------- Màn rộng (laptop): cột giới thiệu cạnh điện thoại ---------- */
+.stage-intro { display: none; }
+@media (min-width: 1024px) {
+  .mobile-stage { gap: 64px; background:
+      radial-gradient(60% 80% at 15% 20%, rgba(165,0,100,.10), transparent 60%),
+      radial-gradient(50% 60% at 90% 90%, rgba(165,0,100,.07), transparent 60%), #f1f0f4; }
+  .stage-intro { display: block; width: 420px; color: var(--ink); }
+  .stage-intro .si-mark { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; color: var(--momo-magenta);
+                          background: #fff; border-radius: var(--r-sm); padding: 6px 10px; box-shadow: var(--shadow-card); font-size: 13px; }
+  .stage-intro h1 { font-family: var(--font-display); font-size: 40px; line-height: 1.08; letter-spacing: -0.03em; margin: 18px 0 12px; }
+  .stage-intro h1 em { font-style: normal; color: var(--momo-magenta); }
+  .stage-intro .si-lead { font-size: 16px; line-height: 1.55; color: #4a4a57; margin: 0 0 22px; }
+  .stage-intro .si-feats { display: grid; gap: 10px; margin-bottom: 22px; }
+  .stage-intro .si-feat { display: flex; gap: 12px; align-items: flex-start; background: #fff; border-radius: var(--r-lg); padding: 12px 14px; box-shadow: var(--shadow-card); }
+  .stage-intro .si-ico { width: 36px; height: 36px; border-radius: var(--r-md); background: var(--momo-blush); color: var(--momo-magenta); display: grid; place-items: center; flex: none; }
+  .stage-intro .si-ico .ic { width: 20px; height: 20px; }
+  .stage-intro .si-feat b { display: block; font-size: 14.5px; margin-bottom: 2px; }
+  .stage-intro .si-feat span { font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .stage-intro .si-try { font-size: 13px; color: #4a4a57; line-height: 1.6; }
+  .stage-intro .si-try ol { margin: 6px 0 0; padding-left: 18px; }
+  .stage-intro .si-note { font-size: 11.5px; color: var(--muted); margin-top: 16px; }
+}
