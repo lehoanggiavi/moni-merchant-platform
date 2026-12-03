@@ -389,3 +389,9 @@ details.more.action + details.more.action { margin-top: 0; }
 .loan-main { background: var(--ok-bg); border-radius: var(--r-md); padding: 12px 14px; }
 .loan-monthly { font-family: var(--font-display); font-weight: 800; font-size: 26px; letter-spacing: -0.02em; color: var(--ink); line-height: 1.15; }
 .loan-fine { font-size: 11.5px; color: var(--muted); margin-top: 8px; line-height: 1.45; }
+
+/* ---------- Moni cố vấn (mô hình mạnh duyệt phương án) ---------- */
+.advisor-card { border-left: 3px solid var(--momo-magenta, #a50064); }
+.advisor-h { font-weight: 700; font-size: 13px; margin: 10px 0 4px; }
+.advisor-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.advisor-list li + li { margin-top: 3px; }

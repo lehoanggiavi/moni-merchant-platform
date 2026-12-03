@@ -35,6 +35,14 @@ from backend.schemas.cfo import (
 from backend.services.audit_service import write_audit_log
 
 FIXED_COST_GROUPS = {"mat_bang", "luong", "luong_tho", "kho_bai"}
+def _safe_id(value) -> int:
+    """Mã hóa đơn/khoản nợ do LLM đề xuất có thể là chữ (vd 'tien_thue_Q3'): coi như không tìm thấy thay vì lỗi 500."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return -1
+
+
 ACTIVE_PAYABLE_STATUSES = {"pending", "partial", "on_hold_verification"}
 
 
@@ -1339,7 +1347,7 @@ def simulate_cashflow_plan(
                 impact_note = f"Rút {eff_amt:,.0f}đ từ Túi Thần Tài về Ví khả dụng."
 
         elif act == "reschedule_invoice":
-            inv = inv_map.get(int(target_id)) if target_id is not None else None
+            inv = inv_map.get(_safe_id(target_id)) if target_id is not None else None
             if inv is None:
                 feasible = False
                 impact_note = "Không tìm thấy hóa đơn chờ trả khớp mã."
@@ -1350,7 +1358,7 @@ def simulate_cashflow_plan(
                 impact_note = f"Giãn hạn '{inv['supplier_name']}' ({eff_amt:,.0f}đ) sang ngày {new_due}."
 
         elif act == "split_invoice":
-            inv = inv_map.get(int(target_id)) if target_id is not None else None
+            inv = inv_map.get(_safe_id(target_id)) if target_id is not None else None
             if inv is None:
                 feasible = False
                 impact_note = "Không tìm thấy hóa đơn để chia kỳ thanh toán."
@@ -1373,7 +1381,7 @@ def simulate_cashflow_plan(
                 impact_note = f"Trả trước {pay_now:,.0f}đ đúng hạn, giãn {deferred_amt:,.0f}đ sang ngày {new_due}."
 
         elif act == "collect_debt":
-            debt = debt_map.pop(int(target_id), None) if target_id is not None else None
+            debt = debt_map.pop(_safe_id(target_id), None) if target_id is not None else None
             if debt is None:
                 feasible = False
                 impact_note = "Không có khoản nợ khách chưa thu khớp mã."
@@ -1394,7 +1402,7 @@ def simulate_cashflow_plan(
                 impact_note = f"Giải ngân tạm ứng MoMo Vay Nhanh +{eff_amt:,.0f}đ (trong hạn mức {unlocked_limit:,.0f}đ)."
 
         elif act == "cut_optional_expense":
-            inv = inv_map.get(int(target_id)) if target_id is not None else None
+            inv = inv_map.get(_safe_id(target_id)) if target_id is not None else None
             if inv is not None:
                 rem_v = float(inv.get("remaining_amount", inv["amount"]))
                 cut_amt = min(rem_v, req_amt if req_amt > 0 else rem_v)
@@ -1485,7 +1493,7 @@ def apply_approved_plan(
         elif act == "reschedule_invoice" and target_id is not None:
             inv = (
                 db.query(SupplierInvoice)
-                .filter(SupplierInvoice.id == int(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
+                .filter(SupplierInvoice.id == _safe_id(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
                 .first()
             )
             if inv is not None:
@@ -1498,7 +1506,7 @@ def apply_approved_plan(
         elif act == "split_invoice" and target_id is not None:
             inv = (
                 db.query(SupplierInvoice)
-                .filter(SupplierInvoice.id == int(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
+                .filter(SupplierInvoice.id == _safe_id(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
                 .first()
             )
             if inv is not None:
@@ -1530,7 +1538,7 @@ def apply_approved_plan(
         elif act == "collect_debt" and target_id is not None:
             debt = (
                 db.query(CustomerDebt)
-                .filter(CustomerDebt.id == int(target_id), CustomerDebt.merchant_id == merchant.id, CustomerDebt.status == "unpaid")
+                .filter(CustomerDebt.id == _safe_id(target_id), CustomerDebt.merchant_id == merchant.id, CustomerDebt.status == "unpaid")
                 .first()
             )
             if debt is not None:
@@ -1564,7 +1572,7 @@ def apply_approved_plan(
         elif act == "cut_optional_expense" and target_id is not None:
             inv = (
                 db.query(SupplierInvoice)
-                .filter(SupplierInvoice.id == int(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
+                .filter(SupplierInvoice.id == _safe_id(target_id), SupplierInvoice.merchant_id == merchant.id, SupplierInvoice.status == "pending")
                 .first()
             )
             if inv is not None:

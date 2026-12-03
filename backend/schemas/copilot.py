@@ -32,3 +32,10 @@ class ApplyPlanRequest(BaseModel):
 class QuickCashRequest(BaseModel):
     utterance: str = Field(..., min_length=3, max_length=300)
     channel: Optional[str] = Field(default=None, pattern="^(momo_qr|cash|bank_transfer)$")
+
+
+class AdviseRequest(BaseModel):
+    """Moni cố vấn: duyệt các phương án vừa lập (chỉ góp ý, không áp dụng)."""
+    question: str = Field(..., min_length=3, max_length=800)
+    options: list = Field(default_factory=list, max_length=3)
+    conversation_id: str | None = Field(default=None, max_length=64)

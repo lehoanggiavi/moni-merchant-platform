@@ -2343,6 +2343,7 @@ function renderCopilotTab(cfo) {
         <div class="moni-answer" data-reveal="${esc(appState.copilotRevealKey || "")}">${renderMarkdown(res.direct_answer)}</div>
         ${res.diagnosis ? `<div class="muted-sm" style="margin:6px 0 0"><strong>Căn cứ số liệu:</strong> ${esc(res.diagnosis)}</div>` : ""}
       </div>
+      ${renderPlanAdviceCard(res)}
 
       ${(res.options || [])
         .map((opt, idx) => {
@@ -2367,7 +2368,7 @@ function renderCopilotTab(cfo) {
           return `
             <div class="card" style="border-color:${solved ? "var(--ok-line)" : "#fde68a"}">
               <div class="row-between" style="margin-bottom:4px">
-                <h3 class="card-h">${esc(opt.title)}</h3>
+                <h3 class="card-h">${esc(opt.title)}${appState.copilotAdvice?.plan === res && appState.copilotAdvice?.recommended_option_id === opt.option_id ? ` <span class="badge badge-pink" style="vertical-align:middle">🧭 Cố vấn chọn</span>` : ""}</h3>
                 <span class="badge ${solved ? "badge-ok" : "badge-warn"}">
                   ${solved ? "✅ Hết âm quỹ" : `⚠️ Còn thiếu ${fmtShort(aft.remaining_gap || 0)}`}
                 </span>
@@ -3671,7 +3672,44 @@ async function askCopilotPlanner(customQuestion = null) {
   appState.copilotPlanResult = data;
   appState.copilotRevealKey = `plan-${Date.now()}`;
   window.MoniReveal && MoniReveal.expect(appState.copilotRevealKey);
+  appState.copilotAdvice = null;
   renderOwnerPhone();
+  if ((data.options || []).length) requestPlanAdvice(q, data);
+}
+
+// Moni cố vấn: mô hình mạnh duyệt các phương án vừa lập (kèm vài câu Hỏi đáp gần nhất). Chỉ góp ý, người bấm.
+async function requestPlanAdvice(question, plan) {
+  appState.copilotAdvice = { loading: true, plan };
+  renderOwnerPhone();
+  const { ok, data } = await apiRequest("/api/v1/copilot/advise", {
+    method: "POST",
+    body: JSON.stringify({ question, options: plan.options, conversation_id: appState.moniConversationId || null }),
+  });
+  if (appState.copilotPlanResult !== plan) return; // người dùng đã hỏi câu khác
+  appState.copilotAdvice = ok && data?.ok ? { ...data, plan } : { failed: true, reason: data?.reason, plan };
+  if (appState.ownerTab === "copilot" && appState.moniSubTab === "planner") renderOwnerPhone();
+}
+
+function renderPlanAdviceCard(res) {
+  const adv = appState.copilotAdvice;
+  if (!adv || adv.plan !== res) return "";
+  if (adv.loading) {
+    return `<div class="card advisor-card">${moniThinking(["Cố vấn đang đọc các phương án", "Đang đối chiếu với số liệu của quán", "Đang tìm rủi ro bị bỏ sót"])}</div>`;
+  }
+  if (adv.failed) return `<div class="card advisor-card"><div class="muted-sm" style="margin:0">${esc(adv.reason || "Cố vấn chưa phản hồi, bạn vẫn có thể tự chọn phương án.")}</div></div>`;
+  const rec = (res.options || []).find((o) => o.option_id === adv.recommended_option_id);
+  const list = (title, items) => items?.length ? `<div class="advisor-h">${title}</div><ul class="advisor-list">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+  return `
+    <div class="card advisor-card">
+      <div class="row-between" style="margin-bottom:6px">
+        <h3 class="card-h">🧭 Moni cố vấn</h3>
+        ${rec ? `<span class="badge badge-ok">Nên chọn: ${esc(rec.title)}</span>` : ""}
+      </div>
+      <div class="moni-answer">${renderMarkdown(adv.verdict)}</div>
+      ${list("Rủi ro cần để ý", adv.risks)}
+      ${list("Kiểm tra trước khi Áp dụng", adv.check_before)}
+      <div class="muted-sm" style="margin:8px 0 0">Cố vấn chỉ góp ý${adv.used_chat_context ? ", có đọc các câu bạn vừa hỏi Moni" : ""}. Số liệu lấy từ bộ mô phỏng; bạn tự chọn và bấm Áp dụng.</div>
+    </div>`;
 }
 
 function openPlanConfirmSheet(optionIndex) {

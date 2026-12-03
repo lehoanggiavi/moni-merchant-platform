@@ -8,7 +8,7 @@ from backend.core.config import get_settings
 from backend.core.database import get_db
 from backend.core.security import require_roles
 from backend.schemas.common import ModuleStatusItem
-from backend.schemas.copilot import ApplyPlanRequest, CopilotAskRequest, QuickCashRequest
+from backend.schemas.copilot import AdviseRequest, ApplyPlanRequest, CopilotAskRequest, QuickCashRequest
 from backend.services.cfo_service import get_owner_merchant
 from backend.services.copilot_service import apply_copilot_plan, ask_cfo_planner, parse_and_record_quick_cash
 
@@ -46,6 +46,19 @@ def ask_copilot(
 ):
     merchant = get_owner_merchant(db, user)
     return ask_cfo_planner(db, merchant, user, payload)
+
+
+@router.post("/advise")
+def advise_plan(
+    payload: AdviseRequest,
+    user=Depends(require_roles("owner")),
+    db: Session = Depends(get_db),
+):
+    """Moni cố vấn (mô hình mạnh) góp ý các phương án vừa lập. Chỉ góp ý, không đổi số, không áp dụng."""
+    from backend.services.advisor_service import advise_on_plan
+
+    merchant = get_owner_merchant(db, user)
+    return advise_on_plan(db, merchant, user, payload.question, payload.options, payload.conversation_id)
 
 
 @router.post("/apply-plan")
