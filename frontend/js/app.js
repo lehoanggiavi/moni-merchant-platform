@@ -2627,19 +2627,6 @@ function renderCopilotTab(cfo) {
     </div>
 
     ${planCardsHtml}
-
-    <div class="card">
-      <h3 class="card-h" style="margin-bottom:4px">🎙️ Ghi sổ nhanh (Văn bản / Giọng nói)</h3>
-      <div class="muted-sm">Nhập câu tự nhiên để ghi nhận thu/chi thật vào sổ &amp; cập nhật Ví ngay.</div>
-      <div class="quick-chips" style="margin-bottom:8px">
-        <button class="qchip" type="button" onclick="document.getElementById('qcInput').value='Bán cà phê 1tr8 QR'">+ Bán 1tr8 QR</button>
-        <button class="qchip" type="button" onclick="document.getElementById('qcInput').value='Chi mua sữa pha chế 650k'">− Chi mua sữa 650k</button>
-      </div>
-      <div class="row-between">
-        <input id="qcInput" class="input" style="flex:1" placeholder="VD: Bán cà phê 1tr8 QR" value="Bán cà phê 1tr8 QR"/>
-        <button class="btn-sm-momo" type="button" onclick="submitQuickCash()">Ghi sổ</button>
-      </div>
-    </div>
   `;
 }
 
