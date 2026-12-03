@@ -74,7 +74,7 @@ python -m uvicorn backend.main:app --port 8000
 
 - Mở http://127.0.0.1:8000 . Lần chạy đầu tự tạo CSDL SQLite ở `instance/` và dữ liệu mẫu.
 - Windows có thể nhấp đúp `CHAY_HE_THONG.bat`.
-- Chạy kiểm thử: `pytest -q` (128 test; một số test giao diện cần Node.js).
+- Chạy kiểm thử: `pytest -q` (129 test; một số test giao diện cần Node.js).
 - **Không có khóa AI** thì app vẫn chạy đủ: trợ lý rơi về bộ luật có sẵn và hiện nhãn cho biết đang dùng chế độ luật.
 - Deploy: xem `DEPLOY.md` (Fly.io, 1 máy, volume lưu SQLite) hoặc `Dockerfile` / `docker-compose.yml`.
 

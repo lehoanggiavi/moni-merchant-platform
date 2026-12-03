@@ -550,7 +550,7 @@ window.addEventListener("focus", () => {
 document.addEventListener("DOMContentLoaded", async () => {
   const envRes = await apiRequest("/api/v1/system/env");
   if (envRes.ok && envRes.data) {
-    adminState.demoResetEnabled = Boolean(envRes.data.demo_reset_enabled);
+    adminState.demoResetEnabled = envRes.data.app_env === "development" && Boolean(envRes.data.demo_reset_enabled);
   }
 
   if (getToken()) {
