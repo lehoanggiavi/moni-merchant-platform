@@ -95,6 +95,26 @@ class ProviderChainTests(unittest.TestCase):
             q, prov_q = gc.embed_texts(["c"], task_type="RETRIEVAL_QUERY", provider=prov)
         self.assertEqual((prov, prov_q, len(docs), len(q[0])), ("nvidia", "nvidia", 2, 3))
 
+    def test_nemo_uses_fast_model_and_marlin_uses_ultra_model(self):
+        from backend.core.config import get_settings
+
+        cfg = get_settings()
+        models_sent = []
+
+        def post(url, json=None, **kw):
+            models_sent.append(json.get("model"))
+            return nvidia_msg('{"direct_answer": "ok"}')
+
+        with mock.patch.object(gc.httpx, "post", side_effect=post):
+            res_nemo, _ = gc.call_gemini_tool_turn("sys", [{"role": "user", "parts": [{"text": "số dư?"}]}], [])
+            res_marlin, _ = gc.call_gemini_generate_json("sys", "lập kế hoạch", nvidia_model=cfg.nvidia_model)
+
+        self.assertIsNotNone(res_nemo)
+        self.assertEqual(res_nemo["model"], cfg.nvidia_fast_model)
+        self.assertEqual(models_sent[0], cfg.nvidia_fast_model)
+        self.assertIsNotNone(res_marlin)
+        self.assertEqual(models_sent[1], cfg.nvidia_model)
+
 
 if __name__ == "__main__":
     unittest.main()

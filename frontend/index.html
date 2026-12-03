@@ -2,125 +2,196 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#d81b7a" />
   <title>Moni Merchant · Đối tác (bản demo)</title>
-  <link rel="stylesheet" href="/static/fonts/moni-fonts.css?v=20261202" />
-  <link rel="preload" href="/static/fonts/hanken-grotesk-var-vietnamese.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="/static/fonts/bricolage-grotesque-var-vietnamese.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="/static/css/app.css?v=20261202" />
-  <link rel="stylesheet" href="/static/css/moni-theme.css?v=20261202" />
+  <link rel="stylesheet" href="/static/fonts/be-vietnam-pro.css?v=20261203e" />
+  <link rel="preload" href="/static/fonts/be-vietnam-pro-400-vietnamese.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/static/fonts/be-vietnam-pro-700-vietnamese.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/static/css/app.css?v=20261203e" />
+  <link rel="stylesheet" href="/static/css/moni-theme.css?v=20261203e" />
 </head>
 <body>
-  <!-- MOBILE STAGE (Login/Register + Owner Phone + Staff Phone) -->
+  <a class="skip-link" href="#phoneViewport">Bỏ qua đến nội dung chính</a>
+
+  <!-- MOBILE STAGE (Login/Register + Owner Phone + Staff Phone + Consumer Phone) -->
   <main id="mobileStage" class="mobile-stage">
-    <!-- Màn rộng: giới thiệu nhanh cho người xem trên laptop (ẩn trên điện thoại) -->
+    <!-- Màn rộng: cột giới thiệu ấm áp cạnh khung điện thoại -->
     <aside class="stage-intro" aria-label="Giới thiệu Moni Merchant">
-      <span class="si-mark">✨ Moni Merchant</span>
-      <h1>Sổ sạch để <em>không nộp oan</em>, không bị lừa.</h1>
-      <p class="si-lead">Trợ lý cho hộ kinh doanh năm 2026: tách đúng doanh thu tính thuế từ chính giao dịch trong ví, rồi dùng con số đó để nhận ra tin nhắn giả danh cơ quan thuế.</p>
+      <div class="si-brand-row">
+        <img class="si-mascot" src="/static/images/moni-mascot.png" width="44" height="44" alt="Nemo trợ lý dễ thương" />
+        <span class="si-mark" translate="no">MoMo Merchant</span>
+      </div>
+      <h1>Quán gọn sổ sách, <em>vui vẻ</em> giữ tiền sạch.</h1>
+      <p class="si-lead">Người bạn đồng hành cho hộ kinh doanh 2026: tách riêng tiền có thể chi, nhắc việc cần xử lý nhẹ nhàng và soi hóa đơn lạ trước khi chuyển khoản.</p>
       <div class="si-feats">
-        <div class="si-feat"><div class="si-ico">🧾</div><div><b>Sổ Thuế 2026</b><span>Ngưỡng 1 tỷ như thanh "usage", dự đoán ngày chạm ngưỡng, mọi con số bấm xem được giao dịch gốc.</span></div></div>
-        <div class="si-feat"><div class="si-ico">🛡️</div><div><b>Chống lừa đảo</b><span>Soi tin nhắn, hoá đơn NCC đổi số tài khoản; giữ lệnh để xác minh, AI chỉ được nâng cảnh báo.</span></div></div>
-        <div class="si-feat"><div class="si-ico">✨</div><div><b>Hỏi Moni</b><span>Hỏi bằng tiếng Việt; Moni lấy số thật từ các sổ, mọi thao tác chuyển tiền đều cần bạn xác nhận.</span></div></div>
+        <div class="si-feat">
+          <div class="si-ico si-ico-mint" aria-hidden="true">🧾</div>
+          <div><b>Sổ Thuế 2026 dễ hiểu</b><span>Thanh ngưỡng 1 tỷ trực quan, dự đoán ngày chạm ngưỡng và xem từng giao dịch gốc.</span></div>
+        </div>
+        <div class="si-feat">
+          <div class="si-ico si-ico-rose" aria-hidden="true">🛡️</div>
+          <div><b>Lá chắn chuyển tiền</b><span>Soi tin nhắn lạ, phát hiện hóa đơn đổi số tài khoản và tạm giữ an toàn trước khi trả.</span></div>
+        </div>
+        <div class="si-feat">
+          <div class="si-ico si-ico-berry" aria-hidden="true">✨</div>
+          <div><b>Nemo hỏi đáp &amp; Marlin lập kế hoạch</b><span>Nemo hỗ trợ hỏi đáp nhanh từng sổ; Marlin (mô hình nâng cao) chuyên lập &amp; mô phỏng phương án dòng tiền.</span></div>
+        </div>
       </div>
-      <div class="si-try"><b>Thử trong 60 giây</b>
-        <ol>
-          <li>Bấm <b>F&amp;B (Mộc)</b> ở khung bên phải.</li>
-          <li>Mở <b>Thuế 2026</b>, khai doanh thu các tháng trước.</li>
-          <li>Sang <b>Moni</b>, hỏi "Năm nay tôi có phải đóng thuế không?".</li>
-        </ol>
-      </div>
-      <p class="si-note">Bản demo MoMo Tech Contest 2026 · không phải ứng dụng MoMo chính thức · tiền và ví là giả lập.</p>
     </aside>
+
     <div class="phone-frame">
       <div id="toastBanner" class="toast hidden" role="status" aria-live="polite"></div>
 
-      <!-- Auth View inside Mobile Phone -->
-      <div id="authView" class="phone-viewport" style="padding-bottom:20px">
-        <div class="momo-curved-head auth-head">
-          <div class="momo-logo-pill">
-            <span class="moni-mark-pill">Moni</span>
-            <span>Trợ lý cho hộ kinh doanh</span>
-          </div>
-          <h1>Moni Merchant</h1>
-          <p>Sổ Thuế 2026 · Chống lừa đảo · Dòng tiền</p>
-          <p style="font-size:11px;opacity:.8;margin-top:6px">Bản demo MoMo Tech Contest 2026 · không phải ứng dụng MoMo chính thức · tiền và ví là giả lập</p>
-        </div>
+      <!-- Brand-New Cute Login / Register Screen -->
+      <div id="authView" class="phone-viewport auth-viewport">
+        <header class="auth-hero">
+          <div class="auth-hero-blob auth-hero-blob-1" aria-hidden="true"></div>
+          <div class="auth-hero-blob auth-hero-blob-2" aria-hidden="true"></div>
 
-        <div class="phone-body">
-          <div class="card">
-            <div class="seg-tabs">
-              <button id="tabBtnLogin" class="seg-btn active" type="button" onclick="toggleAuthMode('login')">Đăng nhập</button>
-              <button id="tabBtnReg" class="seg-btn" type="button" onclick="toggleAuthMode('register')">Mở quán mới</button>
+          <div class="auth-mascot-wrap">
+            <img class="auth-mascot-img" src="/static/images/moni-mascot.png" width="88" height="88" alt="Nhân vật Nemo" />
+            <span class="auth-speech-pill">Chào chủ quán! Nemo &amp; Marlin phụ bạn nha</span>
+          </div>
+
+          <div class="auth-title-row">
+            <h1>MoMo Merchant</h1>
+          </div>
+          <p class="auth-subtitle">Ví gọn · Sổ thuế 2026 · Chống lừa đảo</p>
+        </header>
+
+        <div class="auth-body">
+          <section class="auth-card" aria-label="Đăng nhập hoặc mở quán mới">
+            <div class="seg-tabs pill-tabs" role="tablist" aria-label="Chế độ tài khoản">
+              <button id="tabBtnLogin" class="seg-btn active" type="button" role="tab" aria-selected="true" onclick="toggleAuthMode('login')">Đăng nhập</button>
+              <button id="tabBtnReg" class="seg-btn" type="button" role="tab" aria-selected="false" onclick="toggleAuthMode('register')">Mở quán mới</button>
             </div>
 
             <form id="loginForm" onsubmit="handleLogin(event)">
               <div class="field">
                 <label for="loginEmail">Email tài khoản</label>
-                <input id="loginEmail" type="email" class="input" required value="owner@moc.vn" />
+                <div class="input-icon-wrap">
+                  <span class="input-prefix" aria-hidden="true">📧</span>
+                  <input id="loginEmail" name="email" type="email" class="input has-prefix" required autocomplete="username" spellcheck="false" placeholder="VD: owner@moc.vn…" />
+                </div>
               </div>
               <div class="field">
                 <label for="loginPassword">Mật khẩu</label>
-                <input id="loginPassword" type="password" class="input" required value="Moni@2026" />
+                <div class="input-icon-wrap">
+                  <span class="input-prefix" aria-hidden="true">🔒</span>
+                  <input id="loginPassword" name="password" type="password" class="input has-prefix has-suffix" required autocomplete="current-password" placeholder="Nhập mật khẩu…" />
+                  <button type="button" class="input-suffix-btn" aria-label="Hiện mật khẩu" aria-pressed="false" onclick="togglePasswordVisibility('loginPassword', this)">👁️</button>
+                </div>
               </div>
-              <button class="btn-momo btn-full" type="submit">Đăng nhập</button>
+              <button class="btn-momo btn-juicy btn-full" type="submit">Đăng nhập ngay</button>
             </form>
 
             <form id="registerForm" class="hidden" onsubmit="handleRegister(event)">
-              <div class="field"><label>Họ tên chủ quán</label><input id="regName" class="input" required placeholder="VD: Trần Minh Tâm" /></div>
-              <div class="field"><label>Tên cửa hàng</label><input id="regShop" class="input" required placeholder="VD: Tiệm Bánh Bơ Sữa" /></div>
+              <div class="field">
+                <label for="regName">Họ tên chủ quán</label>
+                <input id="regName" name="full_name" class="input" required autocomplete="name" placeholder="VD: Trần Minh Tâm…" />
+              </div>
+              <div class="field">
+                <label for="regShop">Tên cửa hàng</label>
+                <input id="regShop" name="merchant_name" class="input" required autocomplete="organization" placeholder="VD: Tiệm Bánh Bơ Sữa…" />
+              </div>
               <div class="row-2">
                 <div class="field">
-                  <label>Nhóm ngành</label>
-                  <select id="regIndustry" class="input">
-                    <option value="an_uong">☕ F&amp;B / Cà phê</option>
-                    <option value="ban_le">🏪 Tạp hóa / Bán lẻ</option>
-                    <option value="dich_vu">💇 Dịch vụ / Spa</option>
-                    <option value="online_cod">📦 Bán Online / COD</option>
+                  <label for="regIndustry">Nhóm ngành</label>
+                  <select id="regIndustry" name="industry" class="input">
+                    <option value="an_uong">F&amp;B / Cà phê</option>
+                    <option value="ban_le">Tạp hóa / Bán lẻ</option>
+                    <option value="dich_vu">Dịch vụ / Spa</option>
+                    <option value="online_cod">Bán Online / COD</option>
                   </select>
                 </div>
-                <div class="field"><label>Thành phố</label><input id="regCity" class="input" value="TP.HCM" /></div>
+                <div class="field">
+                  <label for="regCity">Thành phố</label>
+                  <input id="regCity" name="city" class="input" autocomplete="address-level2" placeholder="VD: TP.HCM…" value="TP.HCM" />
+                </div>
               </div>
-              <div class="field"><label>Email</label><input id="regEmail" type="email" class="input" required placeholder="shop@example.com" /></div>
-              <div class="field"><label>Mật khẩu (&ge; 6 ký tự)</label><input id="regPassword" type="password" class="input" minlength="6" required /></div>
-              <button class="btn-momo btn-full" type="submit">Đăng ký &amp; Bắt đầu</button>
+              <div class="field">
+                <label for="regEmail">Email</label>
+                <input id="regEmail" name="email" type="email" class="input" required autocomplete="email" spellcheck="false" placeholder="VD: shop@example.com…" />
+              </div>
+              <div class="field">
+                <label for="regPassword">Mật khẩu (tối thiểu 6 ký tự)</label>
+                <div class="input-icon-wrap">
+                  <input id="regPassword" name="password" type="password" class="input has-suffix" minlength="6" required autocomplete="new-password" placeholder="Tối thiểu 6 ký tự…" />
+                  <button type="button" class="input-suffix-btn" aria-label="Hiện mật khẩu" aria-pressed="false" onclick="togglePasswordVisibility('regPassword', this)">👁️</button>
+                </div>
+              </div>
+              <button class="btn-momo btn-juicy btn-full" type="submit">Tạo quán &amp; Bắt đầu</button>
             </form>
 
-            <div id="authFeedback" class="feedback hidden"></div>
-          </div>
+            <div id="authFeedback" class="feedback hidden" role="alert" aria-live="polite"></div>
+          </section>
 
-          <div class="quick-switch-card">
-            <div class="row-between" style="margin-bottom:8px">
-              <div class="quick-label" style="margin-bottom:0">🏪 4 Nhóm Hộ Kinh Doanh (Nhân viên nằm trong F&amp;B &amp; Dịch vụ)</div>
-              <button id="loginResetBtn" class="btn-outline-sm" type="button" onclick="resetDemoDataAction()" title="Khôi phục số dư & hóa đơn ban đầu cho 4 quán mẫu">↺ Reset mẫu</button>
+          <section class="demo-picker-section" aria-label="Vào nhanh quán mẫu mô phỏng">
+            <div class="row-between demo-picker-head">
+              <div>
+                <h2 class="demo-picker-title">Thử nhanh quán mẫu</h2>
+                <p class="demo-picker-sub">Chạm 1 thẻ để xem ngay dữ liệu từng ngành</p>
+              </div>
+              <button id="loginResetBtn" class="btn-soft-pill" type="button" onclick="resetDemoDataAction()" title="Khôi phục số dư &amp; hóa đơn ban đầu cho 4 quán mẫu">↻ Reset</button>
             </div>
-            <div class="quick-chips" style="margin-bottom:10px">
-              <button class="qchip" type="button" onclick="quickLogin('owner@moc.vn','Moni@2026')">☕ F&amp;B (Mộc)</button>
-              <button class="qchip" type="button" onclick="quickLogin('taphoa@giahung.vn','Moni@2026')">🏪 Tạp hóa (Gia Hưng)</button>
-              <button class="qchip" type="button" onclick="quickLogin('spa@anyen.vn','Moni@2026')">💇 Dịch vụ (An Yên)</button>
-              <button class="qchip" type="button" onclick="quickLogin('online@linhcod.vn','Moni@2026')">📦 Online COD (Linh)</button>
+
+            <div class="demo-grid-2">
+              <button class="demo-store-card tone-rose" type="button" onclick="quickLogin('owner@moc.vn','Moni@2026')">
+                <span class="demo-store-ico" data-cute="shop_fb" aria-hidden="true">☕</span>
+                <span class="demo-store-text">
+                  <strong>Mộc Café</strong>
+                  <span>F&amp;B · Có quầy NV</span>
+                </span>
+              </button>
+              <button class="demo-store-card tone-amber" type="button" onclick="quickLogin('taphoa@giahung.vn','Moni@2026')">
+                <span class="demo-store-ico" data-cute="shop_retail" aria-hidden="true">🏪</span>
+                <span class="demo-store-text">
+                  <strong>Gia Hưng</strong>
+                  <span>Tạp hóa · Sổ nợ</span>
+                </span>
+              </button>
+              <button class="demo-store-card tone-lavender" type="button" onclick="quickLogin('spa@anyen.vn','Moni@2026')">
+                <span class="demo-store-ico" data-cute="shop_spa" aria-hidden="true">💇</span>
+                <span class="demo-store-text">
+                  <strong>An Yên Spa</strong>
+                  <span>Dịch vụ · Tiền cọc</span>
+                </span>
+              </button>
+              <button class="demo-store-card tone-sky" type="button" onclick="quickLogin('online@linhcod.vn','Moni@2026')">
+                <span class="demo-store-ico" data-cute="shop_cod" aria-hidden="true">📦</span>
+                <span class="demo-store-text">
+                  <strong>Linh COD</strong>
+                  <span>Online · Đối soát</span>
+                </span>
+              </button>
             </div>
-            <div class="quick-label">🙋 Khách hàng MoMo</div>
-            <div class="quick-chips">
-              <button class="qchip" type="button" onclick="quickLogin('user@momo.vn','Moni@2026')">🛍️ Khách dùng MoMo</button>
-            </div>
-          </div>
+
+            <button class="demo-consumer-pill" type="button" onclick="quickLogin('user@momo.vn','Moni@2026')">
+              <span class="demo-store-ico" data-cute="shop_consumer" aria-hidden="true">🛍️</span>
+              <span class="demo-store-text">
+                <strong>Khách hàng dùng MoMo</strong>
+                <span>Quét QR mua hàng, trả nợ tiệm quen, đặt cọc</span>
+              </span>
+              <span class="demo-arrow" aria-hidden="true">›</span>
+            </button>
+          </section>
         </div>
       </div>
 
-      <!-- Authenticated Owner / Staff Phone Viewport -->
-      <div id="appPhoneView" class="hidden" style="display:flex;flex-direction:column;height:100%">
-        <div id="phoneViewport" class="phone-viewport"></div>
-        <nav id="phoneBottomNav" class="momo-bottom-nav" aria-label="Điều hướng MoMo"></nav>
+      <!-- Authenticated Owner / Staff / Consumer Phone Viewport -->
+      <div id="appPhoneView" class="hidden app-phone-shell">
+        <div id="phoneViewport" class="phone-viewport" tabindex="-1"></div>
+        <nav id="phoneBottomNav" class="momo-bottom-nav" aria-label="Điều hướng chính"></nav>
       </div>
       <div id="confirmSheetRoot" class="hidden"></div>
     </div>
   </main>
 
   <script>window.MONI_TOKEN_KEY = "moni_user_jwt";</script>
-  <script src="/static/js/icons.js?v=20261202"></script>
-  <script src="/static/js/ui-polish.js?v=20261202"></script>
-  <script src="/static/js/api.js?v=20261202"></script>
-  <script src="/static/js/app.js?v=20261202"></script>
+  <script src="/static/js/icons.js?v=20261203e"></script>
+  <script src="/static/js/ui-polish.js?v=20261203e"></script>
+  <script src="/static/js/api.js?v=20261203e"></script>
+  <script src="/static/js/app.js?v=20261203e"></script>
 </body>
 </html>

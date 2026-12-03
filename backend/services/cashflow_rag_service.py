@@ -94,7 +94,7 @@ def _build_static_cashflow_kb() -> List[CashflowChunk]:
             source_type="policy_kb",
             title="Công thức Tiền thảnh thơi & Quỹ phòng thân",
             text=(
-                "Công thức chuẩn quản lý dòng tiền Moni CFO: "
+                "Công thức chuẩn quản lý dòng tiền (Nemo & Marlin): "
                 "Tiền khả dụng = Tiền thực Ví Đối Tác - Tiền cọc khách khóa cứng (nếu có). "
                 "Tiền thảnh thơi có thể quét = Tiền khả dụng - Tổng hóa đơn phải trả trong 7 ngày tới - Quỹ phòng thân vận hành "
                 "(làm tròn xuống bội số 500,000đ). "
@@ -756,7 +756,7 @@ def _generate_gemini_rag_answer(
     )
 
     system_prompt = (
-        "Bạn là Trợ lý RAG Quản lý Dòng tiền (Moni CFO) của hộ kinh doanh Việt Nam trên MoMo.\n"
+        "Bạn là Nemo — Trợ lý RAG Quản lý Dòng tiền của hộ kinh doanh Việt Nam trên MoMo.\n"
         "NGUYÊN TẮC BẮT BUỘC:\n"
         "1. Chỉ trả lời dựa CHÍNH XÁC vào các đoạn tài liệu & số liệu được truy xuất [S1], [S2]... ở bên dưới. KHÔNG bịa số tiền, ID hóa đơn, ngày tháng.\n"
         "2. Luôn gắn trích dẫn nguồn dạng [S1], [S2] ngay trong câu trả lời và khuyến nghị.\n"

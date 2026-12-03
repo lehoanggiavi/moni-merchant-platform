@@ -295,3 +295,103 @@
 - **Giới hạn & việc tiếp theo:** Chưa test bấm UI Moni trực tiếp trên trình duyệt Chrome và chưa chạy trọn vẹn 50/50 ca qua LLM thật do giới hạn quota Free Tier trên key hiện tại. Cần đổi/bảo mật key vừa dùng và gắn billing/quota mới (hoặc chạy với nhà cung cấp dự phòng đã kiểm tra ở mục 14) trước khi nghiệm thu live 50 ca LLM. Chưa tự commit/push.
 - **Rà soát code trước khi merge (cùng ngày):** Đã sửa đủ 3 lỗi P0 + 4 lỗi P1 và P2 sau khi review diff (`cached["body"]` idempotency replay, dời `reserve_idempotent_key` sau kiểm tra hạn/hash kèm `IntegrityError` + `db.rollback()`, bỏ `db.expire_all()`, tách `snapshot_hash` tài chính khỏi `RiskEvent` quét tin nhắn, validate `ALLOWED_VENDOR_ACTIONS`, xóa 3 bảng `moni_*` trong `reset_demo_data`, gắn `response_model` ở `api/v1/moni.py`, và cố định `safeMoniTargetTab`/index-based suggested prompts + giữ nội dung đang gõ khi lỗi trên `frontend/js/app.js`). Bổ sung `test_12_pre_merge_review_regressions`: `pytest tests/test_moni.py -v` đạt **12/12** (`9.06s`), `scripts/verify.py` đạt **93/93 + 3/3 kiểm tra JS** (`58.04s`, mã `0`), `--mode offline50` tăng lên **47/50 (94,0%)** (M01 & M18 đã đạt, `confirm=True`, `restart=True`, `p50=34ms`, `p95=83ms`). Chưa tự commit/push.
 - **Hợp nhất `origin/feat/ui-momo` vào `main` (2026-12-03):** Đã merge `origin/feat/ui-momo` lấy toàn bộ giao diện `ui-momo` (`moni-theme.css`, `icons.js`, `ui-polish.js`, font tự host, thẻ Thuế/Dòng tiền tinh gọn) làm UI chính, giữ nguyên 100% API/chức năng Moni AI (`Hội thoại Moni` + nút `Hỏi Moni` hài hòa theo theme magenta) và tính năng Thuế nâng cao (`tax_service.py`, `test_tax_revenue_rules.py`). Sau khi giải quyết xung đột `frontend/js/app.js` và đồng bộ CSS, `node --check` đạt **5/5** (`api.js`, `app.js`, `admin.js`, `icons.js`, `ui-polish.js`) và `scripts/verify.py` đạt **104/104 test** (`59.78s`, mã thoát `0`).
+
+---
+
+## 16. Cài skill thiết kế và kế hoạch UI/UX cho Antigravity — 2026-12-03
+
+- **Yêu cầu:** Cài các skill đã chọn và viết kế hoạch để Antigravity thiết kế lại Moni theo phong cách MoMo. Chưa yêu cầu triển khai UI trong lượt này.
+- **Đã cài trong dự án:** `.agents/skills/frontend-design` từ `anthropics/skills` commit `6e83444ffacecd38b93d1be8381967de84a427f6` (SKILL + LICENSE); `.agents/skills/web-design-guidelines` từ `vercel-labs/agent-skills` commit `5a37a6329fbad3666c3207392a6a7c0110e92efb` (SKILL + `references/command.md`). Giữ nguyên `moni-dev`; nguồn và SHA-256 ghi trong `.agents/skills/installed-sources.json`. Không cài toàn máy hoặc đổi cấu hình Antigravity.
+- **Kế hoạch:** `KE_HOACH_THIET_KE_LAI_UI_UX_MOMO.md`, gồm ba màn mẫu Trang chủ/Moni/Quầy nhân viên, Giai đoạn 0–4, tệp và phạm vi sửa, 12 tình huống nghiệm thu, các vấn đề Giao quầy cần tái hiện lại và prompt giao việc có thể dán trực tiếp. Giữ HTML/CSS/JS, model/provider, dữ liệu và backend nghiệp vụ; không biến đợt UI thành tích hợp POS hoặc viết lại app.
+- **Mốc bàn giao:** Trong lúc chuẩn bị, workspace chuyển từ nhánh `feat/moni-model-benchmark` sang `feat/ui-ux`, HEAD `1ce953b`. Giữ nguyên trạng thái hiện tại, không checkout/reset/merge thay người dùng.
+- **Kiểm chứng thực chạy:** kiểm tra frontmatter hai skill, đủ bốn tệp upstream và SHA-256 khớp manifest; checksum Vercel reference khớp số ghi trong SKILL. File plan đọc UTF-8 đúng, đủ Giai đoạn 0–4/U01–U12, 16/16 liên kết nội bộ tồn tại và không có mẫu credential. Chưa chạy test ứng dụng vì chỉ cài skill và viết tài liệu; không chép kết quả 104/104 ở trên thành kiểm tra mới.
+- **Giới hạn / tiếp theo:** Chưa xác nhận skill hiển thị trong giao diện Antigravity. Mở chat mới ở workspace này, đọc ba SKILL.md và giao việc bằng prompt ở mục 10 của plan. Chưa tạo bản mẫu, sửa mã ứng dụng, gọi worker/AGY, đổi key/DB hoặc commit/push.
+
+---
+
+## 17. Triển khai thiết kế lại UI/UX theo phong cách MoMo (`feat/ui-ux`) — 2026-12-03
+
+- **Yêu cầu / kết quả cần đạt:** Thực hiện `KE_HOACH_THIET_KE_LAI_UI_UX_MOMO.md` (Giai đoạn 0–4) trên nhánh `feat/ui-ux` sau khi đồng bộ lên `main` (`6533355`): thiết kế bản mẫu 3 màn hình tương tác, áp dụng hệ thống thị giác MoMo (`#A50064`, `Be Vietnam Pro`, tương phản >= 4,5:1, chạm >= 44px, bỏ `user-scalable=no`), thiết kế lại Trang chủ chủ hộ, Hội thoại Moni và Quầy nhân viên 3 tab, sửa giữ mật khẩu/cache đa tab ở frontend, giữ nguyên toàn bộ chức năng/API/thuế/AI/DB/Admin.
+- **Thay đổi và tệp liên quan:**
+  - Mới: `frontend/design-preview.html` (bản mẫu 3 màn + 5 trạng thái + 360/390/430px, dữ liệu mô phỏng), `tests/test_ui_session_safety.py`.
+  - Đã sửa: `frontend/index.html`, `frontend/css/app.css`, `frontend/css/moni-theme.css`, `frontend/js/icons.js`, `frontend/js/ui-polish.js`, `frontend/js/api.js`, `frontend/js/app.js`.
+  - Walkthrough chi tiết + rà soát `web-design-guidelines` (`file:line`): `C:\Users\LE HOANG GIA VI\.gemini\antigravity\brain\ee7edd4b-45de-4cd4-89fb-7df73af94d1c\ui_ux_momo_walkthrough.md`.
+- **Kiểm chứng thực chạy (tắt `.env`, rỗng toàn bộ AI keys):**
+  - `node --check` 5 tệp JS (`api.js`, `app.js`, `admin.js`, `icons.js`, `ui-polish.js`): **5/5 đạt**.
+  - `pytest tests/test_ui_session_safety.py -v`: **4/4 đạt** (`6.29s`), gồm Node.js DOM harness xác minh xóa mật khẩu chủ khi Giao quầy/đăng xuất, đồng bộ đổi vai đa tab qua `storage` và HTTP RBAC 403 cho token staff.
+  - `..\.venv\Scripts\python.exe -X utf8 scripts\verify.py`: **120/120 test đạt** (`77.45s`, mã thoát `0`), `config/tax_2026.json` và `.env` không thay đổi.
+  - Kiểm tra HTTP server thử (`127.0.0.1:8031`, DB riêng, đã tắt sau khi test): `STATIC_ROUTES_OK`, `U01_API_OK`, `U02_API_OK`, `U08_U09_API_OK`, `U11_U12_API_OK`.
+- **Phần chưa xác minh & giới hạn mục 9:**
+  - **Trình duyệt Chrome thật (`Not Run`):** Trình duyệt thử không kết nối được vì chưa bật Chrome remote debugging (`DevToolsActivePort` ENOENT) và `.venv` không cài `playwright`, nên chưa chụp pixel thực tế ở 360/390/430/1280px và chưa bấm đa tab trên Chrome thật.
+  - **Hạn chế backend mục 9 (giữ nguyên ngoài phạm vi UI):** Lỗi gửi lại thu POS tạo trùng bút toán, tổng ca cộng từ tối đa 20 đơn / 12 lệnh hoàn gần nhất (đã ghi chú trung thực trên UI), và JWT chủ cũ chưa thu hồi ở server sau Giao quầy vẫn cần đợt sửa backend riêng trước khi coi POS đủ điều kiện vận hành. Chưa tự commit, push hoặc merge.
+
+## 18. Review giao diện thực tế trên Chrome — 2026-12-03
+
+- Yêu cầu: đánh giá vì sao giao diện chưa thân thiện và chưa gần cảm giác MoMo; chỉ review, chưa sửa app.
+- Báo cáo: `../ui-review-20261203/REVIEW_UI_UX.md` (8 phát hiện, vị trí mã, bằng chứng và tiêu chí sửa).
+- Đã chạy riêng server 8037 với SQLite thử, tắt `.env` và các khóa AI; dùng quán mẫu Mộc. Mở 5 tab chủ hộ, bấm Trả NCC; xem ảnh thật ở 390×844, 360×640 và 1280×900; đo thêm 430×932. Ảnh trả trong chat; công cụ từ chối lưu tệp ảnh vào workspace.
+- P1: header bị ép chữ; Trả NCC không mở thẳng danh sách; ô nhập Moni nằm dưới vùng nhìn thấy ở 360×640; Trang chủ báo 0 việc dù hóa đơn 12,5tr còn 3 ngày. Lỗi cuối do danh sách An toàn thiếu `days_left` và UI mặc định thành 999, khác dữ liệu CFO.
+- Chưa kiểm tra: điện thoại/bàn phím thật, hội thoại dài, UI nhân viên, ngành khác; không chạy lại bộ test logic, không xác nhận tính đúng pháp lý của thuế. Không thay đổi frontend/backend, không commit/push.
+- Việc tiếp theo: sửa lỗi nhắc hạn; làm bản mẫu Trang chủ/header/lối tắt và Moni theo tiêu chí trong báo cáo, kiểm tra hiển thị thật trước khi áp dụng rộng.
+
+## 19. Moni Studio — thiết kế lại theo yêu cầu bỏ format cũ, 2026-12-03
+
+- Đã triển khai hướng “Moni — bạn nhỏ trông quán”: sáng, cute, icon SVG hai sắc độ và linh vật túi Moni. Bỏ khung điện thoại giả; máy tính dùng sidebar và vùng làm việc rộng, điện thoại dùng thanh điều hướng dưới. Dựng lại Trang chủ, bố cục Dòng tiền và phòng trò chuyện Moni; đồng bộ các màn còn lại.
+- Mới: `DESIGN.md`, `frontend/css/moni-studio.css`. Sửa `frontend/index.html`, `frontend/js/app.js`, `frontend/js/icons.js`, `frontend/js/ui-polish.js`, `tests/test_ui_session_safety.py`. Giữ các thay đổi đã có; không sửa backend, API, khóa AI hoặc dữ liệu vận hành.
+- Sửa nhắc hạn Trang chủ bằng cách ghép `days_left` từ CFO vào hóa đơn An toàn. Lối tắt đợi refresh rồi cuộn/focus đúng mục. Giữ công thức, dữ liệu nguồn, bước xác nhận và giới hạn quyền hiện có. Bỏ tự động cắt đoạn mô tả theo độ dài.
+- Kiểm chứng mới: `..\.venv\Scripts\python.exe -X utf8 scripts/verify.py` đạt 120/120, 7 cảnh báo có sẵn, 58.74s; cú pháp icons.js và ui-polish.js đạt. Test DOM thêm các nhánh dựng màn, nhắc hạn -1/3/4 ngày, khoản đã trả, và lối tắt; kiểm tra phiên/quyền cũ vẫn đạt.
+- Chrome với DB thử riêng/các key AI tắt: 40 tổ hợp màn chủ/kích thước từ 320 đến 1280px không tràn ngang; ô nhập Moni hiện ở màn thấp. Bấm thật Trả tiền, mở/hủy xác nhận hóa đơn; hỏi Moni và mở 3 nguồn ở chế độ nội bộ; giao quầy xác nhận/dọn dữ liệu chủ; xem lại khoản thu rồi quay lại; 3 màn staff ở 320px và đăng xuất. Không thực hiện giao dịch tiền hoặc gọi AI thật.
+- Ảnh và bàn giao: `../ui-review-20261203/STUDIO_KET_QUA.md`; số đo `studio-browser-results.json`, log `studio-verification.log` trong cùng thư mục. Server thử 8037 đã dừng sau kiểm tra.
+- Chưa xác minh điện thoại/bàn phím thật, trình duyệt khác và toàn bộ ngành. Không coi thay UI là đã sửa các hạn chế backend POS ở mục 17. Chưa commit/push/deploy. Định hướng mới ở DESIGN.md thay cho format và bản mẫu UI cũ.
+
+## 20. Theo yêu cầu mới: lấy main làm gốc, chỉ chỉnh phần nhìn — 2026-12-03
+
+- Nguồn chính xác: `main` tại `6533355292136521e86b8602b49fb34005674220`. Đã sao lưu frontend hiện tại và diff trước khi khôi phục tại `../ui-review-20261203/before-main-reset/`. Không chuyển nhánh, không reset Git hay DB.
+- Đã khôi phục từ main: app.js, api.js, ui-polish.js, app.css, moni-theme.css. Đối chiếu `git diff --quiet main --` năm tệp này đạt mã thoát 0. Chức năng và bố cục lấy theo main; các đợt Studio/mở rộng điều hướng trước đó đã hoàn tác.
+- Chỉ chỉnh phần nhìn: mới `frontend/css/moni-visual.css`, `frontend/images/moni-buddy.svg`; icon bo mềm/hai sắc độ trong icons.js; index.html chỉ thêm CSS/ảnh linh vật vào hàng thương hiệu có sẵn và phiên bản cache icon. Không đổi callback, biểu mẫu, API hoặc backend.
+- `frontend/design-preview.html` và `tests/test_ui_session_safety.py` là tệp chưa commit của đợt UI, không thuộc main: đã sao lưu vào before-main-reset rồi bỏ khỏi thư mục chạy hiện tại. Tài liệu và skill người dùng vẫn giữ.
+- Kiểm chứng: verify.py đạt 116 test của baseline main, 7 cảnh báo có sẵn, 63.38s; node --check icons.js đạt. Chrome đăng nhập quán mẫu và xem Trang chủ/Dòng tiền, không tràn ngang ở 320/390/430px, linh vật tải được. Không thực hiện giao dịch thật hoặc gọi AI ngoài.
+- Bàn giao và ảnh hiện hành: `../ui-review-20261203/MAIN_VISUAL_KET_QUA.md`. Báo cáo Studio và mục 19 là lịch sử đã hoàn tác. Server thử 8037 có DB riêng/AI tắt đã dừng sau kiểm tra. Chưa commit/push/deploy; chưa thử điện thoại thật.
+
+---
+
+## 21. Thiết kế lại toàn diện giao diện thân thiện & dễ thương (`feat/ui-ux`) — 2026-12-03
+
+- **Yêu cầu / kết quả cần đạt:** Theo phản hồi của người dùng không giữ format hộp/cứng cũ ở màn Đăng nhập và Trang chủ, đập đi xây lại giao diện thân thiện, dễ thương hơn với linh vật Moni mới và bộ icon minh họa nhiều màu, đồng thời vẫn giữ nguyên toàn bộ API/thuế/AI/DB/Admin và các yêu cầu an toàn phiên của `KE_HOACH_THIET_KE_LAI_UI_UX_MOMO.md`.
+- **Thay đổi và tệp liên quan:**
+  - Mới: `frontend/images/moni-mascot.png` (256×256 PNG từ ảnh linh vật 3D tạo mới), `frontend/design-preview.html` (bản mẫu 3 màn + 5 trạng thái + 360/390/430px dùng dữ liệu mô phỏng, không gọi `/api/v1/` hoặc `localStorage`), `tests/test_ui_session_safety.py`. Đã gỡ `frontend/css/moni-visual.css` và `frontend/images/moni-buddy.svg`.
+  - Đã sửa: `frontend/index.html` (`.auth-hero`, `.auth-card` không gán sẵn `loginPassword`, đủ 6 `<label for>`, bỏ `user-scalable=no`/`maximum-scale=1`, `.skip-link`, `theme-color`, `demo-grid-2` 4 quán mẫu), `frontend/css/app.css`, `frontend/css/moni-theme.css` (nền hồng ấm `#FFF7FB`, nhấn `#C90D6E`, `.home-topbar`, `.wallet-hero`, `.quick-dock-4`, `.moni-buddy-card`, thanh điều hướng dưới với nút tròn linh vật Moni), `frontend/js/icons.js` (`MoniIcons.svg` nét mềm và `MoniIcons.cuteTile` đa sắc), `frontend/js/ui-polish.js`, `frontend/js/api.js` (thêm `BroadcastChannel` đồng bộ đa tab `broadcastSessionChange` / `subscribeSessionChanges`), `frontend/js/app.js` (dựng lại Trang chủ, Giao quầy 3 tab, giữ `RAG Dòng tiền` trong `cfo`, xóa mật khẩu/trạng thái khi đổi phiên).
+- **Kiểm chứng thực chạy (bật `MONI_SKIP_DOTENV=1`, rỗng toàn bộ AI keys):**
+  - `node --check` 5 tệp JS (`api.js`, `app.js`, `admin.js`, `icons.js`, `ui-polish.js`) và rà `Select-String` (`user-scalable=no`, `maximum-scale=1`, `transition:\s*all`, `outline:\s*none`): đạt, không có vi phạm. `config/tax_2026.json` và `.env` không đổi.
+  - `..\.venv\Scripts\python.exe -X utf8 -m pytest tests/test_ui_session_safety.py -v`: **4/4 đạt** (`3.05s`) gồm Node `vm.runInContext` kiểm tra xóa `#loginPassword`, Giao quầy, đăng xuất, đồng bộ đa tab và HTTP RBAC `403` cho token staff.
+  - `..\.venv\Scripts\python.exe -X utf8 scripts\verify.py` (chạy lại sau chỉnh sửa `api.js` cuối cùng): **120 passed, 7 warnings (`69.74s`, exit code `0`)**.
+  - Kiểm tra HTTP trực tiếp trên server tạm `127.0.0.1:8032` (DB cô lập `scratch/ui_ux_cute_verify.db`, đã tắt daemon `task-1596` sau khi xong): `200 OK` cho `/`, `/admin`, `/static/design-preview.html`, `/static/images/moni-mascot.png`, `/static/css/moni-theme.css`, `/static/js/icons.js`, `/static/js/app.js`, kèm `U01` (`201`), `U02`, `U08/U09` (`403` staff RBAC) và `U11/U12`.
+- **Phần chưa xác minh & giới hạn:**
+  - **Trình duyệt Chrome thật (`Not Run`):** Subagent trình duyệt báo thiếu `DevToolsActivePort` (`chrome://inspect/#remote-debugging` chưa bật) và `.venv` chưa có `playwright`, nên chưa kiểm tra ảnh chụp pixel thực tế trong Chrome.
+  - **Hạn chế backend Mục 9 (ngoài phạm vi đợt UI):** Chưa đụng vào mã backend nên các lưu ý vận hành POS cũ (trùng bút toán khi gửi lại, tổng ca đếm tối đa `20 đơn / 12 hoàn`, JWT chủ cũ chưa bị thu hồi phía server sau Giao quầy) vẫn cần xử lý ở đợt backend riêng. Chưa tự commit, push hoặc merge.
+
+---
+
+## 22. Tách 2 nhân vật AI Nemo (Hỏi đáp) & Marlin (Lập kế hoạch) với bảng màu hồng rực (`feat/ui-ux`) — 2026-12-03
+
+- **Yêu cầu:** Giữ linh vật hiện tại đổi tên thành **Nemo** cho trợ lý Hỏi đáp chính (dùng model nhẹ/nhanh hơn); tách riêng trợ lý Lập kế hoạch & Cố vấn nâng cao thành **Marlin** (dùng model mạnh hơn) với linh vật giống hệt Nemo nhưng phối hồng rực hơn theo bảng màu `#FFD1DC` / `#FFB7A5` / `#FF69B4` / `#FF1493` / `#FF00FF`.
+- **Thay đổi và tệp liên quan:**
+  - Linh vật & Xem trước: Tạo [marlin-mascot.png](frontend/images/marlin-mascot.png) (256×256 PNG từ bản dựng 3D khớp tạo hình Nemo với gam hồng rực `#FF69B4` → `#FF1493`), giữ `moni-mascot.png` cho Nemo; thêm màn `4. Nemo & Marlin AI` trong `frontend/design-preview.html`.
+  - Backend định tuyến model & prompt:
+    - `backend/services/gemini_client.py`: `call_gemini_tool_turn` (Nemo Hỏi đáp) gọi `cfg.nvidia_fast_model`; `call_gemini_generate_json` nhận tham số `nvidia_model` (mặc định `cfg.nvidia_fast_model`).
+    - `backend/services/copilot_service.py`: Đổi prompt sang **Marlin** và truyền `nvidia_model=cfg.nvidia_model` (mô hình mạnh hơn).
+    - `backend/services/advisor_service.py`: Đổi prompt & thông báo lỗi sang **Marlin** (`"Marlin chưa phản hồi, bạn vẫn có thể tự chọn phương án."`), nhãn hội thoại `"Nemo"`.
+    - `backend/services/moni_service.py`: Đổi `SYSTEM_PROMPT` sang **Nemo**.
+  - Giao diện (`frontend/index.html`, `frontend/css/moni-theme.css`, `frontend/js/app.js`): Thêm biến màu `--marlin-hot` (`#ff69b4`), `--marlin-deep` (`#ff1493`), `--marlin-magenta` (`#d60b7b`), `.moni-subtab-btn.is-marlin.active`, `.marlin-hero-card`, `.badge-marlin`, `.btn-marlin`, `.mnav-center-circle.is-marlin`; tách rõ `Nemo · Hỏi đáp` (`moni-mascot.png`) và `Marlin · Lập kế hoạch` (`marlin-mascot.png`) kèm trạng thái suy nghĩ riêng.
+  - Kiểm thử mới: `tests/test_ui_session_safety.py` kiểm tra `/static/images/marlin-mascot.png` + `Nemo`/`Marlin` trong `app.js`; `tests/test_llm_providers.py` bổ sung `test_nemo_uses_fast_model_and_marlin_uses_ultra_model`.
+- **Kiểm chứng thực chạy (`MONI_SKIP_DOTENV=1`, rỗng toàn bộ AI keys):**
+  - `node --check` 5 tệp JS (`api.js`, `app.js`, `admin.js`, `icons.js`, `ui-polish.js`): **5/5 đạt**.
+  - `pytest tests/test_llm_providers.py tests/test_plan_advisor.py tests/test_ui_session_safety.py -v`: **13/13 đạt** (`4.37s`).
+  - `..\.venv\Scripts\python.exe -X utf8 scripts\verify.py`: **121 passed, 7 warnings (`60.40s`, exit code `0`)**.
+- **Bổ sung dọn chuỗi & làm khít màn Đăng nhập (cùng ngày):**
+  - `frontend/js/icons.js`: thêm `"📧": "mail"` vào `EMOJI` và thay `[data-cute]` thành SVG nhiều màu `MoniIcons.cuteTile(...)` trước khi duyệt text node.
+  - `frontend/index.html` & `frontend/css/moni-theme.css`: bỏ pill `Moni` thừa cạnh `<h1>Moni Merchant</h1>`, thu gọn padding/spacing màn Đăng nhập để vừa 1 khung hình không còn thanh trượt (`.auth-viewport` ẩn scrollbar), nâng `?v=20261203d`.
+  - Dọn toàn bộ chuỗi trợ lý `"Moni"` còn sót sang **Nemo / Marlin / hệ thống** trong `frontend/js/app.js`, `frontend/design-preview.html`, `backend/services/moni_service.py`, `backend/services/cashflow_rag_service.py` và `backend/services/copilot_service.py`.
+  - Kiểm chứng lại sau chỉnh sửa cuối (`MONI_SKIP_DOTENV=1`, AI keys rỗng): `Select-String` sạch chuỗi hiển thị `Moni` cũ, `node --check` 5/5 tệp JS đạt, `..\.venv\Scripts\python.exe -X utf8 scripts\verify.py` đạt **121 passed, 7 warnings (`64.64s`, exit code `0`)**. Chưa gọi LLM thật ra ngoài, chưa kiểm tra Chrome thật, chưa commit/push/merge.
+
+

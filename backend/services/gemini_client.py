@@ -347,6 +347,7 @@ def call_gemini_generate_json(
     user_prompt: str,
     *,
     model: Optional[str] = None,
+    nvidia_model: Optional[str] = None,
     temperature: float = 0.2,
     thinking_level: str = "LOW",
     timeout: float = 20.0,
@@ -354,15 +355,16 @@ def call_gemini_generate_json(
     """JSON có cấu trúc: NVIDIA trước, Gemini dự phòng."""
     cfg = get_settings()
     nv_note = ""
+    target_nv = (nvidia_model or cfg.nvidia_fast_model).strip()
     if cfg.nvidia_api_key:
         msg, nv_note = _nvidia_chat([{"role": "system", "content": system_prompt + "\nChỉ trả về một đối tượng JSON hợp lệ."},
                                      {"role": "user", "content": user_prompt}], temperature=temperature, timeout=timeout,
-                                    model=cfg.nvidia_fast_model)
+                                    model=target_nv)
         parsed = extract_json_object((msg or {}).get("content") or "") if msg is not None else None
         if parsed is not None:
             return parsed, nv_note
         if msg is not None:
-            nv_note = f"NVIDIA ({cfg.nvidia_fast_model}) trả JSON chưa đúng định dạng."
+            nv_note = f"NVIDIA ({target_nv}) trả JSON chưa đúng định dạng."
         if not cfg.gemini_api_key:
             return None, nv_note
     parsed, note = _gemini_generate_json(system_prompt, user_prompt, model=model, temperature=temperature,
@@ -490,9 +492,11 @@ def call_gemini_tool_turn(
     cfg = get_settings()
     nv_note = ""
     if cfg.nvidia_api_key:
+        nemo_nv_model = cfg.nvidia_fast_model
         msg, nv_note = _nvidia_chat(_gemini_contents_to_openai(system_prompt, contents),
                                     tools=_gemini_tools_to_openai(function_declarations) or None,
-                                    temperature=temperature, timeout=timeout)
+                                    temperature=temperature, timeout=timeout,
+                                    model=nemo_nv_model)
         if msg is not None:
             text = (msg.get("content") or "").strip()
             calls = []
@@ -507,9 +511,9 @@ def call_gemini_tool_turn(
             if text or calls:
                 parts: List[Dict[str, Any]] = ([{"text": text}] if text else []) + \
                     [{"functionCall": {"id": c["id"], "name": c["name"], "args": c["args"]}} for c in calls]
-                return ({"model": cfg.nvidia_model, "raw_content": {"role": "model", "parts": parts}, "parts": parts,
+                return ({"model": nemo_nv_model, "raw_content": {"role": "model", "parts": parts}, "parts": parts,
                          "function_calls": calls, "text": text, "usage": {}}, nv_note)
-            nv_note = f"NVIDIA ({cfg.nvidia_model}) trả lời rỗng."
+            nv_note = f"NVIDIA ({nemo_nv_model}) trả lời rỗng."
         if not cfg.gemini_api_key:
             return None, nv_note
     res, note = _gemini_tool_turn(system_prompt, contents, function_declarations, model=model,

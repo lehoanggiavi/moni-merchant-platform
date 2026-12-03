@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#C90D6E" />
+  <title>Moni Merchant · Design Preview (Dữ liệu mô phỏng)</title>
+  <link rel="stylesheet" href="/static/fonts/be-vietnam-pro.css" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+  <link rel="stylesheet" href="/static/css/moni-theme.css" />
+  <style>
+    body {
+      background: radial-gradient(circle at top left, #ffe7f3 0%, #fff7fb 48%, #fdf2f8 100%);
+      color: #211022;
+      font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+      margin: 0;
+      padding: 20px 16px 48px;
+    }
+    .pv-wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: grid;
+      gap: 18px;
+    }
+    .pv-toolbar {
+      background: rgba(255, 255, 255, 0.94);
+      border: 1px solid #f4cfe2;
+      border-radius: 22px;
+      padding: 16px 20px;
+      box-shadow: 0 12px 28px rgba(174, 0, 99, 0.08);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .pv-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .pv-brand img {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      object-fit: cover;
+      border: 2px solid #ffd8eb;
+      background: #fff0f7;
+    }
+    .pv-brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 800;
+      color: #260f24;
+    }
+    .pv-brand p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: #70556a;
+    }
+    .pv-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .pv-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      background: #fff1f8;
+      padding: 4px;
+      border-radius: 999px;
+      border: 1px solid #f6cfe3;
+    }
+    .pv-btn {
+      border: 0;
+      background: transparent;
+      color: #6b4861;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .pv-btn.is-active {
+      background: #c90d6e;
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(201, 13, 110, 0.24);
+    }
+    .pv-stage {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 8px 0 24px;
+    }
+    .pv-phone {
+      width: 390px;
+      max-width: 100%;
+      background: #fff7fb;
+      border-radius: 34px;
+      border: 6px solid #2b162a;
+      box-shadow: 0 24px 56px rgba(84, 14, 54, 0.16);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-height: 760px;
+      position: relative;
+      transition: width 0.2s ease;
+    }
+    .pv-phone-scroll {
+      flex: 1 1 auto;
+      padding: 16px 14px 96px;
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+    .pv-card {
+      background: #ffffff;
+      border: 1px solid #f5d8e7;
+      border-radius: 22px;
+      padding: 16px;
+      box-shadow: 0 8px 20px rgba(174, 0, 99, 0.05);
+    }
+    .pv-banner-warn {
+      background: #fff6e5;
+      border: 1px solid #f5cd79;
+      color: #6c4700;
+      border-radius: 18px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .pv-banner-err {
+      background: #fff0f3;
+      border: 1px solid #f7b2c4;
+      color: #8f1035;
+      border-radius: 18px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .pv-skeleton {
+      height: 14px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #f9e3ee 0%, #fff4fa 50%, #f9e3ee 100%);
+      margin: 8px 0;
+    }
+    .pv-staff-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      background: #ffffff;
+      border-top: 1px solid #f4d6e6;
+      padding: 10px 12px 14px;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+    }
+    .pv-staff-tab {
+      border: 0;
+      background: transparent;
+      border-radius: 14px;
+      padding: 8px 6px;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      color: #6e4f65;
+      display: grid;
+      justify-items: center;
+      gap: 4px;
+    }
+    .pv-staff-tab.is-active {
+      background: #fff0f7;
+      color: #c90d6e;
+    }
+    .pv-pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .pv-chip {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: #fff1f8;
+      color: #9e0a56;
+      border: 1px solid #f5cde2;
+    }
+    .pv-tx-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 1px dashed #f4dbe8;
+    }
+    .pv-tx-row:last-child { border-bottom: 0; padding-bottom: 0; }
+    .pv-tx-left { display: flex; align-items: center; gap: 10px; }
+    .pv-tx-title { font-size: 13px; font-weight: 700; color: #261124; }
+    .pv-tx-sub { font-size: 11.5px; color: #755b6f; }
+    .pv-tx-amt { font-size: 13.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <main class="pv-wrap">
+    <section class="pv-toolbar" aria-label="Bảng điều khiển xem trước giao diện">
+      <div class="pv-brand">
+        <img src="/static/images/moni-mascot.png" alt="Moni Mascot" />
+        <div>
+          <h1>Moni Merchant · Thiết kế mới thân thiện &amp; dễ thương</h1>
+          <p>Dữ liệu mô phỏng hoàn toàn tĩnh — không gọi API thật, không lưu phiên đăng nhập.</p>
+        </div>
+      </div>
+      <div class="pv-controls">
+        <div class="pv-group" role="group" aria-label="Chọn màn hình">
+          <button class="pv-btn is-active" data-screen="login" type="button">1. Đăng nhập</button>
+          <button class="pv-btn" data-screen="home" type="button">2. Trang chủ Chủ quán</button>
+          <button class="pv-btn" data-screen="staff" type="button">3. Quầy Nhân viên</button>
+          <button class="pv-btn" data-screen="ai" type="button">4. Nemo &amp; Marlin AI</button>
+        </div>
+        <div class="pv-group" role="group" aria-label="Chọn trạng thái">
+          <button class="pv-btn is-active" data-state="normal" type="button">Bình thường</button>
+          <button class="pv-btn" data-state="empty" type="button">Trống / Mới</button>
+          <button class="pv-btn" data-state="loading" type="button">Đang tải</button>
+          <button class="pv-btn" data-state="error" type="button">Lỗi / Fallback</button>
+          <button class="pv-btn" data-state="alert" type="button">Cảnh báo / Nháp</button>
+        </div>
+        <div class="pv-group" role="group" aria-label="Chọn độ rộng">
+          <button class="pv-btn" data-width="360" type="button">360px</button>
+          <button class="pv-btn is-active" data-width="390" type="button">390px</button>
+          <button class="pv-btn" data-width="430" type="button">430px</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="pv-stage">
+      <div id="pvPhone" class="pv-phone" style="width: 390px;" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <script src="/static/js/icons.js"></script>
+  <script>
+    const previewState = { screen: 'login', state: 'normal', width: 390 };
+
+    function stateBannerHtml(state) {
+      if (state === 'loading') {
+        return `<div class="pv-card">
+          <div style="font-size:12.5px;font-weight:700;color:#9e0a56;">Đang đồng bộ dữ liệu mẫu...</div>
+          <div class="pv-skeleton" style="width:72%;"></div>
+          <div class="pv-skeleton" style="width:94%;"></div>
+          <div class="pv-skeleton" style="width:55%;"></div>
+        </div>`;
+      }
+      if (state === 'error') {
+        return `<div class="pv-banner-err">
+          <span>${MoniIcons.cuteTile('alert_danger', 'cute-tile-sm')}</span>
+          <div><strong>Lỗi / Fallback:</strong> Không nối được nhà cung cấp AI ngoài — Nemo chuyển sang bộ quy tắc nội bộ an toàn.</div>
+        </div>`;
+      }
+      if (state === 'alert') {
+        return `<div class="pv-banner-warn">
+          <span>${MoniIcons.cuteTile('alert_warn', 'cute-tile-sm')}</span>
+          <div><strong>Cảnh báo / Nháp:</strong> Có 1 nháp chi 4.500.000đ cần Chủ quán xác nhận trước khi xuất tiền.</div>
+        </div>`;
+      }
+      if (state === 'empty') {
+        return `<div class="pv-card" style="background:#fff9fc;">
+          <strong style="font-size:13.5px;color:#7a0c45;">Chào mừng quán mới!</strong>
+          <p style="margin:6px 0 0;font-size:12.5px;color:#684d62;">Chưa có giao dịch hôm nay. Chạm "Thu tiền" hoặc "Hỏi Nemo" để bắt đầu nhé.</p>
+        </div>`;
+      }
+      return '';
+    }
+
+    function renderLoginPreview(state) {
+      return `
+        <div class="pv-phone-scroll">
+          <div class="auth-hero">
+            <div class="auth-hero-blob auth-hero-blob-1" aria-hidden="true"></div>
+            <div class="auth-hero-blob auth-hero-blob-2" aria-hidden="true"></div>
+            <div class="auth-mascot-wrap">
+              <img class="auth-mascot-img" src="/static/images/moni-mascot.png" alt="Moni Mascot" />
+              <div class="auth-speech-pill">Chào chủ quán! Nemo &amp; Marlin phụ bạn nha</div>
+            </div>
+            <div class="auth-title-row">
+              <h1>Moni Merchant</h1>
+            </div>
+            <p class="auth-subtitle">Sổ Thuế 2026 · Chống lừa đảo · Dòng tiền cho hộ kinh doanh</p>
+            <p class="auth-subtitle" style="font-size:11px;opacity:.85;">Dữ liệu mô phỏng · không kết nối hệ thống thật</p>
+          </div>
+          ${stateBannerHtml(state)}
+          <div class="auth-card">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#fff1f8;padding:4px;border-radius:14px;margin-bottom:14px;">
+              <div style="text-align:center;padding:8px;border-radius:11px;background:#fff;font-weight:700;font-size:13px;color:#c90d6e;">Đăng nhập</div>
+              <div style="text-align:center;padding:8px;border-radius:11px;font-weight:600;font-size:13px;color:#75576e;">Mở quán mới</div>
+            </div>
+            <div style="display:grid;gap:10px;">
+              <div>
+                <div style="font-size:12px;font-weight:700;color:#4f3149;margin-bottom:5px;">Email tài khoản</div>
+                <div class="input-icon-wrap" style="padding:10px 12px;border:1.5px solid #f0cde0;border-radius:14px;background:#fffafd;">
+                  <span style="font-size:13.5px;color:#2b1529;">${state === 'empty' ? 'nhap-email@quan.vn' : 'owner@moc.vn'}</span>
+                </div>
+              </div>
+              <div>
+                <div style="font-size:12px;font-weight:700;color:#4f3149;margin-bottom:5px;">Mật khẩu</div>
+                <div class="input-icon-wrap" style="padding:10px 12px;border:1.5px solid #f0cde0;border-radius:14px;background:#fffafd;display:flex;justify-content:space-between;">
+                  <span style="font-size:13.5px;color:#8c6e85;">Nhập mật khẩu của bạn</span>
+                  <span style="font-size:12px;color:#c90d6e;font-weight:700;">Hiện</span>
+                </div>
+              </div>
+              <button type="button" class="btn-momo btn-juicy btn-full">
+                ${state === 'loading' ? 'Đang mở ví...' : 'Đăng nhập ngay'}
+              </button>
+            </div>
+          </div>
+          <div class="pv-card">
+            <div style="font-size:12.5px;font-weight:800;color:#33152f;margin-bottom:10px;">Chọn nhanh 4 mô hình quán mẫu</div>
+            <div class="demo-grid-2">
+              <div class="demo-store-card">${MoniIcons.cuteTile('shop_fb')}<div><strong>Mộc Café</strong><span>F&amp;B / Cà phê</span></div></div>
+              <div class="demo-store-card">${MoniIcons.cuteTile('shop_retail')}<div><strong>Gia Hưng</strong><span>Tạp hóa / Bán lẻ</span></div></div>
+              <div class="demo-store-card">${MoniIcons.cuteTile('shop_spa')}<div><strong>An Yên Spa</strong><span>Dịch vụ / Spa</span></div></div>
+              <div class="demo-store-card">${MoniIcons.cuteTile('shop_cod')}<div><strong>Linh COD</strong><span>Bán online COD</span></div></div>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderHomePreview(state) {
+      const bal = state === 'empty' ? '0đ' : '68.500.000đ';
+      const safe = state === 'empty' ? '0đ' : '35.000.000đ';
+      const ttt = state === 'empty' ? '0đ' : '42.000.000đ';
+      return `
+        <div class="pv-phone-scroll">
+          <div class="home-topbar">
+            <div class="home-topbar-brand">
+              <div class="home-avatar">T</div>
+              <div>
+                <div class="home-greet">Xin chào Thảo</div>
+                <div class="home-shop">Mộc Specialty Café</div>
+              </div>
+            </div>
+            <div class="home-topbar-actions">
+              <span class="pv-chip">Giao quầy</span>
+            </div>
+          </div>
+          ${stateBannerHtml(state)}
+          <div class="wallet-hero">
+            <div class="wallet-hero-top">
+              <span class="wallet-hero-label">Ví Đối tác · F&amp;B / Cà phê</span>
+              <button type="button" class="wallet-eye-btn">Ẩn số dư</button>
+            </div>
+            <div class="wallet-hero-mid">
+              <div>
+                <p class="hero-balance-value">${bal}</p>
+              </div>
+              <img class="wallet-peek-mascot" src="/static/images/moni-mascot.png" alt="Moni" />
+            </div>
+            <div class="hero-breakdown-pills">
+              <span class="hero-breakdown-pill">Thảnh thơi: <strong>${safe}</strong></span>
+              <span class="hero-breakdown-pill">Quỹ dự phòng: 7.800.000đ</span>
+            </div>
+            <div class="hero-ttt-box">
+              <strong>Túi Thần Tài: ${ttt}</strong> · +4,5%/năm
+            </div>
+            <button type="button" class="wallet-sweep-btn">Quét 35tr sang Túi Thần Tài</button>
+          </div>
+          <div class="quick-dock-4">
+            <div class="quick-dock-btn">${MoniIcons.cuteTile('collect')}<span>Thu tiền</span></div>
+            <div class="quick-dock-btn">${MoniIcons.cuteTile('pay_vendor')}<span>Trả NCC</span></div>
+            <div class="quick-dock-btn">${MoniIcons.cuteTile('ledger')}<span>Sổ chi</span></div>
+            <div class="quick-dock-btn">${MoniIcons.cuteTile('debt')}<span>Thuế 2026</span></div>
+          </div>
+          <div class="moni-buddy-card">
+            <img src="/static/images/moni-mascot.png" alt="Moni Mascot" style="width:52px;height:52px;border-radius:16px;object-fit:cover;" />
+            <div>
+              <div style="font-size:12.5px;font-weight:800;color:#9e0a56;">Nemo nhắc nhẹ hôm nay</div>
+              <div style="font-size:12.5px;color:#4a2b44;margin-top:3px;">
+                ${state === 'alert' ? 'Có 1 nháp chi 4,5tr chờ bạn duyệt trước 17:00.' : 'Hôm nay thu đều, giữ 35tr thảnh thơi sinh lời an toàn nhé!'}
+              </div>
+            </div>
+          </div>
+          <div class="pv-card">
+            <div style="font-size:13.5px;font-weight:800;color:#261124;margin-bottom:6px;">Giao dịch gần đây</div>
+            ${state === 'empty' ? '<div style="font-size:12.5px;color:#755b6f;">Chưa phát sinh giao dịch nào hôm nay.</div>' : `
+              <div class="pv-tx-row">
+                <div class="pv-tx-left">${MoniIcons.cuteTile('collect', 'cute-tile-sm')}<div><div class="pv-tx-title">QR Quầy sáng</div><div class="pv-tx-sub">09:15 · Doanh thu hợp lệ</div></div></div>
+                <div class="pv-tx-amt" style="color:#0d7a47;">+1.450.000đ</div>
+              </div>
+              <div class="pv-tx-row">
+                <div class="pv-tx-left">${MoniIcons.cuteTile('pay_vendor', 'cute-tile-sm')}<div><div class="pv-tx-title">Nhập hạt rang Arabica</div><div class="pv-tx-sub">10:40 · Chi nguyên liệu</div></div></div>
+                <div class="pv-tx-amt" style="color:#b4234a;">-3.200.000đ</div>
+              </div>
+            `}
+          </div>
+        </div>
+        <nav class="momo-bottom-nav" aria-label="Điều hướng xem trước" style="position:absolute;left:0;right:0;bottom:0;">
+          <div class="mnav-item is-active"><span>Trang chủ</span></div>
+          <div class="mnav-item"><span>Dòng tiền</span></div>
+          <div class="mnav-item mnav-center"><div class="mnav-center-circle"><img class="mnav-mascot-img" src="/static/images/moni-mascot.png" alt="Nemo" /></div><span>Nemo</span></div>
+          <div class="mnav-item"><span>An toàn</span></div>
+          <div class="mnav-item"><span>Thuế 2026</span></div>
+        </nav>`;
+    }
+
+    function renderStaffPreview(state) {
+      const doneCount = state === 'empty' ? '0 đơn / 0 hoàn' : '20 đơn / 12 hoàn';
+      return `
+        <div class="pv-phone-scroll">
+          <div class="home-topbar">
+            <div class="home-topbar-brand">
+              <div class="home-avatar" style="background:#fce7f3;color:#9e0a56;">NV</div>
+              <div>
+                <div class="home-greet">Chế độ Nhân viên · Thu ngân ca sáng</div>
+                <div class="home-shop">Mộc Specialty Café</div>
+              </div>
+            </div>
+            <span class="pv-chip">Thu ngân</span>
+          </div>
+          ${stateBannerHtml(state)}
+          <div class="pv-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong style="font-size:14px;">Ghi thu tại quầy</strong>
+              <span class="pv-chip">${doneCount}</span>
+            </div>
+            <p style="margin:0 0 12px;font-size:12px;color:#6f5268;">Nhân viên chỉ thao tác Thu tiền, Soát QR &amp; Tổng kết ca — ẩn hoàn toàn số dư ví chủ.</p>
+            <div style="display:grid;gap:8px;">
+              <div style="padding:12px;border-radius:16px;background:#fff4fa;border:1px solid #f5cde2;display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-size:13px;font-weight:700;">Combo 2 Trà Sữa + Bánh</span>
+                <strong style="color:#c90d6e;">115.000đ</strong>
+              </div>
+              <button type="button" class="btn-momo-primary" style="width:100%;padding:12px;border-radius:16px;font-weight:700;">
+                ${state === 'loading' ? 'Đang tạo mã QR...' : 'Tạo QR thu tiền'}
+              </button>
+            </div>
+          </div>
+          <div class="pv-card">
+            <div style="font-size:13px;font-weight:800;margin-bottom:8px;">Kiểm tra ảnh QR lạ trước khi cho khách quét</div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              ${MoniIcons.cuteTile('alert_ok', 'cute-tile-sm')}
+              <span style="font-size:12.5px;color:#3d2438;">Mã QR quầy 01 khớp tên chủ hộ <strong>NGUYEN THU THAO</strong>.</span>
+            </div>
+          </div>
+        </div>
+        <nav class="pv-staff-tabs" aria-label="Điều hướng nhân viên">
+          <button class="pv-staff-tab is-active" type="button"><span>Thu tiền</span></button>
+          <button class="pv-staff-tab" type="button"><span>Soát QR</span></button>
+          <button class="pv-staff-tab" type="button"><span>Kết ca</span></button>
+        </nav>`;
+    }
+
+    function renderAiDuoPreview(state) {
+      return `
+        <div class="pv-phone-scroll">
+          <div class="moni-subtabs">
+            <button class="moni-subtab-btn" type="button">
+              <img class="subtab-mascot" src="/static/images/moni-mascot.png" alt="" />
+              <span>Nemo · Hỏi đáp</span>
+            </button>
+            <button class="moni-subtab-btn is-marlin active" type="button">
+              <img class="subtab-mascot" src="/static/images/marlin-mascot.png" alt="" />
+              <span>Marlin · Lập kế hoạch</span>
+            </button>
+          </div>
+          ${stateBannerHtml(state)}
+          <div class="moni-buddy-card" style="margin:0;">
+            <img class="moni-buddy-pic" src="/static/images/moni-mascot.png" alt="Nemo" />
+            <div class="moni-buddy-body">
+              <div class="moni-buddy-top">
+                <span class="moni-buddy-title">Nemo · Hỏi đáp nhanh</span>
+                <span class="badge badge-pink">Hồng phấn nhẹ</span>
+              </div>
+              <div class="moni-buddy-msg">Trả lời tức thì về số dư, hóa đơn nhà cung cấp, tin nhắn nghi ngờ và Thuế 2026 trên từng sổ.</div>
+            </div>
+          </div>
+          <div class="card marlin-hero-card">
+            <div class="marlin-hero-head">
+              <img class="marlin-avatar-lg" src="/static/images/marlin-mascot.png" alt="Marlin" />
+              <div style="flex:1;min-width:0">
+                <div class="row-between" style="gap:6px;flex-wrap:wrap">
+                  <strong style="font-size:14.5px;color:#261124;">Marlin · Lập kế hoạch nâng cao</strong>
+                  <span class="badge badge-marlin">Hồng rực #FF1493</span>
+                </div>
+                <div style="font-size:12px;color:#6f5268;margin-top:3px;">Mô hình mạnh hơn · Lập &amp; mô phỏng 2–3 phương án dòng tiền 14 ngày</div>
+              </div>
+            </div>
+            <div class="moni-answer" style="margin-bottom:10px;">
+              <strong>Đề xuất mô phỏng:</strong> Rút 15tr Túi Thần Tài kết hợp giãn 1 hóa đơn nguyên liệu giúp dòng tiền 14 ngày hết âm.
+            </div>
+            <button type="button" class="btn-marlin btn-full">
+              ${state === 'loading' ? 'Marlin đang lập kế hoạch...' : 'Phân tích &amp; Lập kế hoạch với Marlin'}
+            </button>
+          </div>
+        </div>
+        <nav class="momo-bottom-nav" aria-label="Điều hướng xem trước" style="position:absolute;left:0;right:0;bottom:0;">
+          <div class="mnav-item"><span>Trang chủ</span></div>
+          <div class="mnav-item"><span>Dòng tiền</span></div>
+          <div class="mnav-item mnav-center"><div class="mnav-center-circle is-marlin"><img class="mnav-mascot-img" src="/static/images/marlin-mascot.png" alt="Marlin" /></div><span>Marlin</span></div>
+          <div class="mnav-item"><span>An toàn</span></div>
+          <div class="mnav-item"><span>Thuế 2026</span></div>
+        </nav>`;
+    }
+
+    function renderPreview() {
+      const phone = document.getElementById('pvPhone');
+      phone.style.width = previewState.width + 'px';
+      if (previewState.screen === 'login') phone.innerHTML = renderLoginPreview(previewState.state);
+      else if (previewState.screen === 'home') phone.innerHTML = renderHomePreview(previewState.state);
+      else if (previewState.screen === 'ai') phone.innerHTML = renderAiDuoPreview(previewState.state);
+      else phone.innerHTML = renderStaffPreview(previewState.state);
+      MoniIcons.hydrate(phone);
+    }
+
+    document.querySelectorAll('.pv-btn[data-screen]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        previewState.screen = btn.dataset.screen;
+        document.querySelectorAll('.pv-btn[data-screen]').forEach((b) => b.classList.toggle('is-active', b === btn));
+        renderPreview();
+      });
+    });
+    document.querySelectorAll('.pv-btn[data-state]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        previewState.state = btn.dataset.state;
+        document.querySelectorAll('.pv-btn[data-state]').forEach((b) => b.classList.toggle('is-active', b === btn));
+        renderPreview();
+      });
+    });
+    document.querySelectorAll('.pv-btn[data-width]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        previewState.width = Number(btn.dataset.width) || 390;
+        document.querySelectorAll('.pv-btn[data-width]').forEach((b) => b.classList.toggle('is-active', b === btn));
+        renderPreview();
+      });
+    });
+
+    renderPreview();
+  </script>
+</body>
+</html>
